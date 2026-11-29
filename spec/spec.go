@@ -1,0 +1,133 @@
+// Package spec defines workflow definitions: a DAG of steps, each run by a worker on a task queue.
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"regexp"
+	"time"
+)
+
+type Workflow struct {
+	Name  string `json:"name"`
+	Steps []Step `json:"steps"`
+}
+
+type Step struct {
+	ID        string       `json:"id"`
+	Type      string       `json:"type,omitempty"`     // "activity" (default); timer, signal-wait, choice come later
+	Activity  string       `json:"activity,omitempty"` // handler name on the worker; defaults to ID
+	Queue     string       `json:"queue"`
+	DependsOn []string     `json:"depends_on,omitempty"`
+	Retry     *RetryPolicy `json:"retry,omitempty"`
+}
+
+type RetryPolicy struct {
+	MaxAttempts        int     `json:"max_attempts"`
+	InitialIntervalMS  int64   `json:"initial_interval_ms"`
+	BackoffCoefficient float64 `json:"backoff_coefficient"`
+	MaxIntervalMS      int64   `json:"max_interval_ms"`
+}
+
+var DefaultRetry = RetryPolicy{MaxAttempts: 3, InitialIntervalMS: 1000, BackoffCoefficient: 2, MaxIntervalMS: 60_000}
+
+var idRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// Validate checks names, step fields, and that dependencies form a DAG with no missing steps.
+func (w *Workflow) Validate() error {
+	if !idRe.MatchString(w.Name) {
+		return fmt.Errorf("invalid workflow name %q", w.Name)
+	}
+	if len(w.Steps) == 0 {
+		return errors.New("workflow has no steps")
+	}
+	byID := make(map[string]*Step, len(w.Steps))
+	for i := range w.Steps {
+		s := &w.Steps[i]
+		if !idRe.MatchString(s.ID) {
+			return fmt.Errorf("invalid step id %q", s.ID)
+		}
+		if byID[s.ID] != nil {
+			return fmt.Errorf("duplicate step id %q", s.ID)
+		}
+		if s.Type != "" && s.Type != "activity" {
+			return fmt.Errorf("step %q: unsupported type %q", s.ID, s.Type)
+		}
+		if s.Queue == "" {
+			return fmt.Errorf("step %q: queue is required", s.ID)
+		}
+		if r := s.Retry; r != nil && (r.MaxAttempts < 1 || r.InitialIntervalMS < 0 || r.BackoffCoefficient < 1 || r.MaxIntervalMS < 0) {
+			return fmt.Errorf("step %q: invalid retry policy", s.ID)
+		}
+		byID[s.ID] = s
+	}
+	for _, s := range w.Steps {
+		for _, d := range s.DependsOn {
+			if byID[d] == nil {
+				return fmt.Errorf("step %q depends on unknown step %q", s.ID, d)
+			}
+		}
+	}
+	// DFS cycle check: 1 = on stack, 2 = done.
+	state := map[string]int{}
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case 1:
+			return fmt.Errorf("cycle through step %q", id)
+		case 2:
+			return nil
+		}
+		state[id] = 1
+		for _, d := range byID[id].DependsOn {
+			if err := visit(d); err != nil {
+				return err
+			}
+		}
+		state[id] = 2
+		return nil
+	}
+	for _, s := range w.Steps {
+		if err := visit(s.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *Workflow) Step(id string) *Step {
+	for i := range w.Steps {
+		if w.Steps[i].ID == id {
+			return &w.Steps[i]
+		}
+	}
+	return nil
+}
+
+func (s *Step) RetryPolicy() RetryPolicy {
+	if s.Retry != nil {
+		return *s.Retry
+	}
+	return DefaultRetry
+}
+
+func (s *Step) ActivityName() string {
+	if s.Activity != "" {
+		return s.Activity
+	}
+	return s.ID
+}
+
+// Backoff returns the delay before the next try after `attempt` failed tries (attempt >= 1),
+// exponential with equal jitter: a random value in [d/2, d].
+func (p RetryPolicy) Backoff(attempt int) time.Duration {
+	d := float64(p.InitialIntervalMS)
+	for i := 1; i < attempt; i++ {
+		d *= p.BackoffCoefficient
+	}
+	if p.MaxIntervalMS > 0 && d > float64(p.MaxIntervalMS) {
+		d = float64(p.MaxIntervalMS)
+	}
+	return time.Duration(d/2+rand.Float64()*d/2) * time.Millisecond
+}

@@ -1,0 +1,43 @@
+package spec
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestValidate(t *testing.T) {
+	step := func(id string, deps ...string) Step { return Step{ID: id, Queue: "q", DependsOn: deps} }
+	cases := []struct {
+		name  string
+		steps []Step
+		want  string // substring of error; "" = valid
+	}{
+		{"diamond", []Step{step("a"), step("b", "a"), step("c", "a"), step("d", "b", "c")}, ""},
+		{"cycle", []Step{step("a", "c"), step("b", "a"), step("c", "b")}, "cycle"},
+		{"self loop", []Step{step("a", "a")}, "cycle"},
+		{"missing dep", []Step{step("a", "nope")}, "unknown step"},
+		{"duplicate", []Step{step("a"), step("a")}, "duplicate"},
+		{"no queue", []Step{{ID: "a"}}, "queue"},
+		{"empty", nil, "no steps"},
+	}
+	for _, c := range cases {
+		w := Workflow{Name: "wf", Steps: c.steps}
+		err := w.Validate()
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	p := RetryPolicy{MaxAttempts: 5, InitialIntervalMS: 100, BackoffCoefficient: 2, MaxIntervalMS: 300}
+	for attempt, full := range map[int]time.Duration{1: 100, 2: 200, 3: 300, 4: 300} {
+		full *= time.Millisecond
+		for range 50 {
+			if d := p.Backoff(attempt); d < full/2 || d > full {
+				t.Fatalf("attempt %d: %v outside [%v, %v]", attempt, d, full/2, full)
+			}
+		}
+	}
+}

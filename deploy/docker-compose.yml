@@ -1,0 +1,15 @@
+# Local Postgres for Chronos. Servers and workers run with `go run` for now.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: chronos
+      POSTGRES_PASSWORD: chronos
+      POSTGRES_DB: chronos
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "chronos"]
+      interval: 2s
+volumes:
+  pgdata:

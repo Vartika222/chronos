@@ -1,0 +1,271 @@
+// Package chronos is the Go client and worker SDK for a Chronos server.
+package chronos
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"chronos/spec"
+)
+
+// Client talks to the Chronos REST API.
+type Client struct {
+	URL    string // e.g. http://localhost:8080
+	APIKey string
+	HTTP   *http.Client // defaults to a client with a 45s timeout (long-polls wait up to 30s)
+}
+
+// HTTPError is a non-2xx response from the server.
+type HTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string { return fmt.Sprintf("chronos: HTTP %d: %s", e.Status, e.Body) }
+
+var defaultHTTP = &http.Client{Timeout: 45 * time.Second}
+
+func (c *Client) do(ctx context.Context, method, path string, headers map[string]string, in, out any) (int, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return 0, err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.URL+path, body)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = defaultHTTP
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: string(bytes.TrimSpace(b))}
+	}
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		return resp.StatusCode, json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode, nil
+}
+
+// RegisterWorkflow registers a definition and returns its version.
+func (c *Client) RegisterWorkflow(ctx context.Context, wf spec.Workflow) (int, error) {
+	var out struct {
+		Version int `json:"version"`
+	}
+	_, err := c.do(ctx, "POST", "/v1/workflows", nil, wf, &out)
+	return out.Version, err
+}
+
+// Start begins an execution of the latest version of a workflow. A non-empty idempotencyKey
+// makes retries of the same call return the same execution.
+func (c *Client) Start(ctx context.Context, workflow string, input any, idempotencyKey string) (string, error) {
+	var out struct {
+		ID string `json:"id"`
+	}
+	var h map[string]string
+	if idempotencyKey != "" {
+		h = map[string]string{"Idempotency-Key": idempotencyKey}
+	}
+	_, err := c.do(ctx, "POST", "/v1/workflows/"+workflow+"/executions", h, map[string]any{"input": input}, &out)
+	return out.ID, err
+}
+
+// Execution is the server's view of one run.
+type Execution struct {
+	ID     string                     `json:"id"`
+	Status string                     `json:"status"`
+	Output map[string]json.RawMessage `json:"output"`
+	Error  string                     `json:"error"`
+	Steps  []struct {
+		StepID  string `json:"step_id"`
+		Status  string `json:"status"`
+		Attempt int    `json:"attempt"`
+	} `json:"steps"`
+}
+
+func (c *Client) GetExecution(ctx context.Context, id string) (*Execution, error) {
+	x := &Execution{}
+	_, err := c.do(ctx, "GET", "/v1/executions/"+id, nil, nil, x)
+	return x, err
+}
+
+// Task is one attempt at one step, handed to a Handler.
+type Task struct {
+	ID             int64                      `json:"id"`
+	FencingToken   int64                      `json:"fencing_token"`
+	ExecutionID    string                     `json:"execution_id"`
+	StepID         string                     `json:"step_id"`
+	Activity       string                     `json:"activity"`
+	Attempt        int                        `json:"attempt"`
+	IdempotencyKey string                     `json:"idempotency_key"` // pass to external calls; same on every retry of this step
+	Input          json.RawMessage            `json:"input"`
+	Results        map[string]json.RawMessage `json:"results"`
+	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`
+}
+
+// Handler runs one activity. Its return value becomes the step's output (JSON-encoded).
+type Handler func(ctx context.Context, t *Task) (any, error)
+
+type nonRetryable struct{ error }
+
+func (e nonRetryable) Unwrap() error { return e.error }
+
+// NonRetryable marks an error so the step fails at once instead of being retried.
+func NonRetryable(err error) error { return nonRetryable{err} }
+
+// Worker polls queues and runs handlers keyed by activity name.
+type Worker struct {
+	Client      *Client
+	ID          string
+	Queues      []string
+	Handlers    map[string]Handler
+	Concurrency int           // parallel tasks; default 1
+	Heartbeat   time.Duration // default 10s; must be well under the server's lease TTL
+	Log         *slog.Logger
+}
+
+// Run polls until ctx is cancelled. On cancel it stops polling; a task in flight gets its
+// handler's context cancelled, and if it cannot report in time its lease simply lapses.
+func (w *Worker) Run(ctx context.Context) error {
+	if w.ID == "" || len(w.Queues) == 0 {
+		return errors.New("chronos: worker needs an ID and queues")
+	}
+	if w.Log == nil {
+		w.Log = slog.Default()
+	}
+	n := max(w.Concurrency, 1)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() { w.loop(ctx) })
+	}
+	wg.Wait()
+	return nil
+}
+
+func (w *Worker) loop(ctx context.Context) {
+	for ctx.Err() == nil {
+		t := &Task{}
+		status, err := w.Client.do(ctx, "POST", "/v1/tasks/poll", nil,
+			map[string]any{"worker_id": w.ID, "queues": w.Queues}, t)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.Log.Warn("poll failed", "err", err)
+				sleep(ctx, time.Second)
+			}
+			continue
+		}
+		if status == http.StatusNoContent {
+			continue
+		}
+		w.run(ctx, t)
+	}
+}
+
+func (w *Worker) run(ctx context.Context, t *Task) {
+	log := w.Log.With("task", t.ID, "execution", t.ExecutionID, "step", t.StepID, "attempt", t.Attempt)
+	hctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go w.heartbeat(hctx, cancel, t, log)
+
+	var out any
+	var err error
+	if h := w.Handlers[t.Activity]; h == nil {
+		err = NonRetryable(fmt.Errorf("no handler for activity %q", t.Activity))
+	} else {
+		out, err = safeCall(hctx, h, t)
+	}
+
+	if hctx.Err() != nil && ctx.Err() == nil {
+		log.Warn("lease lost; abandoning result")
+		return
+	}
+	report := map[string]any{"fencing_token": t.FencingToken}
+	if err != nil {
+		report["error"] = err.Error()
+		report["non_retryable"] = errors.As(err, new(nonRetryable))
+	} else {
+		report["output"] = out
+	}
+	// Report even if ctx was cancelled: the work is done. Retry transient failures; a lost
+	// report is safe (the lease expires and the step reruns with the same idempotency key).
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer rcancel()
+	for try := 1; ; try++ {
+		status, rerr := w.Client.do(rctx, "POST", "/v1/tasks/"+strconv.FormatInt(t.ID, 10)+"/complete", nil, report, nil)
+		if rerr == nil || (status >= 400 && status < 500) || try == 3 || rctx.Err() != nil {
+			if rerr != nil {
+				log.Warn("report failed", "err", rerr)
+			}
+			return
+		}
+		sleep(rctx, time.Duration(try)*500*time.Millisecond)
+	}
+}
+
+func (w *Worker) heartbeat(ctx context.Context, lost context.CancelFunc, t *Task, log *slog.Logger) {
+	every := w.Heartbeat
+	if every <= 0 {
+		every = 10 * time.Second
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			status, err := w.Client.do(ctx, "POST", "/v1/tasks/"+strconv.FormatInt(t.ID, 10)+"/heartbeat", nil,
+				map[string]int64{"fencing_token": t.FencingToken}, nil)
+			if status == http.StatusConflict {
+				lost() // a newer attempt owns this task now; stop working on it
+				return
+			}
+			if err != nil && ctx.Err() == nil {
+				log.Warn("heartbeat failed", "err", err)
+			}
+		}
+	}
+}
+
+func safeCall(ctx context.Context, h Handler, t *Task) (out any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("handler panicked: %v", r)
+		}
+	}()
+	return h(ctx, t)
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}

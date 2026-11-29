@@ -1,0 +1,227 @@
+// Package api exposes the engine over REST/JSON.
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+
+	"chronos/internal/engine"
+	"chronos/spec"
+)
+
+const maxBody = 1 << 20
+
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+type server struct {
+	e   *engine.Engine
+	log *slog.Logger
+}
+
+// Handler returns the API. If apiKey is non-empty, every /v1 request needs "Authorization: Bearer <apiKey>".
+func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
+	s := &server{e: e, log: log}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	v1 := http.NewServeMux()
+	v1.HandleFunc("POST /v1/workflows", s.registerWorkflow)
+	v1.HandleFunc("GET /v1/workflows/{name}/versions/{v}", s.getWorkflow)
+	v1.HandleFunc("POST /v1/workflows/{name}/executions", s.startExecution)
+	v1.HandleFunc("GET /v1/executions/{id}", s.getExecution)
+	v1.HandleFunc("GET /v1/executions/{id}/history", s.history)
+	v1.HandleFunc("POST /v1/executions/{id}/cancel", s.cancel)
+	v1.HandleFunc("POST /v1/tasks/poll", s.poll)
+	v1.HandleFunc("POST /v1/tasks/{id}/heartbeat", s.heartbeat)
+	v1.HandleFunc("POST /v1/tasks/{id}/complete", s.complete)
+	v1.HandleFunc("GET /v1/workers", s.workers)
+	mux.Handle("/v1/", auth(apiKey, v1))
+	return mux
+}
+
+func auth(key string, next http.Handler) http.Handler {
+	if key == "" {
+		return next
+	}
+	want := []byte("Bearer " + key)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) registerWorkflow(w http.ResponseWriter, r *http.Request) {
+	var wf spec.Workflow
+	if !s.decode(w, r, &wf) {
+		return
+	}
+	v, err := s.e.RegisterWorkflow(r.Context(), wf)
+	s.reply(w, r, map[string]any{"name": wf.Name, "version": v}, err)
+}
+
+func (s *server) getWorkflow(w http.ResponseWriter, r *http.Request) {
+	v, err := strconv.Atoi(r.PathValue("v"))
+	if err != nil {
+		s.reply(w, r, nil, engine.ErrNotFound)
+		return
+	}
+	wf, err := s.e.GetWorkflow(r.Context(), r.PathValue("name"), v)
+	s.reply(w, r, wf, err)
+}
+
+func (s *server) startExecution(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version int             `json:"version"`
+		Input   json.RawMessage `json:"input"`
+	}
+	if !s.decode(w, r, &req) {
+		return
+	}
+	id, err := s.e.StartExecution(r.Context(), engine.StartRequest{
+		Workflow: r.PathValue("name"), Version: req.Version, Input: req.Input,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	s.reply(w, r, map[string]string{"id": id}, err)
+}
+
+func (s *server) getExecution(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok {
+		x, err := s.e.GetExecution(r.Context(), id)
+		s.reply(w, r, x, err)
+	}
+}
+
+func (s *server) history(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok {
+		h, err := s.e.History(r.Context(), id)
+		s.reply(w, r, h, err)
+	}
+}
+
+func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok {
+		s.reply(w, r, map[string]string{"status": "CANCELLED"}, s.e.Cancel(r.Context(), id))
+	}
+}
+
+func (s *server) poll(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WorkerID string   `json:"worker_id"`
+		Queues   []string `json:"queues"`
+		WaitMS   int      `json:"wait_ms"`
+	}
+	if !s.decode(w, r, &req) {
+		return
+	}
+	wait := time.Duration(req.WaitMS) * time.Millisecond
+	if wait <= 0 || wait > 30*time.Second {
+		wait = 30 * time.Second
+	}
+	t, err := s.e.Poll(r.Context(), req.WorkerID, req.Queues, wait)
+	if err == nil && t == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.reply(w, r, t, err)
+}
+
+func (s *server) heartbeat(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FencingToken int64 `json:"fencing_token"`
+	}
+	id, ok := s.taskID(w, r)
+	if !ok || !s.decode(w, r, &req) {
+		return
+	}
+	exp, err := s.e.Heartbeat(r.Context(), id, req.FencingToken)
+	s.reply(w, r, map[string]any{"lease_expires_at": exp}, err)
+}
+
+func (s *server) complete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FencingToken int64           `json:"fencing_token"`
+		Output       json.RawMessage `json:"output"`
+		Error        string          `json:"error"` // non-empty = the attempt failed
+		NonRetryable bool            `json:"non_retryable"`
+	}
+	id, ok := s.taskID(w, r)
+	if !ok || !s.decode(w, r, &req) {
+		return
+	}
+	var err error
+	if req.Error != "" {
+		err = s.e.FailTask(r.Context(), id, req.FencingToken, req.Error, req.NonRetryable)
+	} else {
+		err = s.e.CompleteTask(r.Context(), id, req.FencingToken, req.Output)
+	}
+	s.reply(w, r, map[string]bool{"ok": true}, err)
+}
+
+func (s *server) workers(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.e.Workers(r.Context())
+	s.reply(w, r, ws, err)
+}
+
+func (s *server) execID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !uuidRe.MatchString(id) {
+		s.reply(w, r, nil, engine.ErrNotFound)
+		return "", false
+	}
+	return id, true
+}
+
+func (s *server) taskID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.reply(w, r, nil, engine.ErrNotFound)
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request body: " + err.Error()})
+		return false
+	}
+	return true
+}
+
+func (s *server) reply(w http.ResponseWriter, r *http.Request, v any, err error) {
+	if err == nil {
+		writeJSON(w, http.StatusOK, v)
+		return
+	}
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, engine.ErrNotFound):
+		code = http.StatusNotFound
+	case errors.Is(err, engine.ErrInvalid):
+		code = http.StatusBadRequest
+	case errors.Is(err, engine.ErrConflict), errors.Is(err, engine.ErrStaleToken):
+		code = http.StatusConflict
+	case r.Context().Err() != nil:
+		code = http.StatusServiceUnavailable // client went away or server shutting down
+	}
+	msg := err.Error()
+	if code == http.StatusInternalServerError || code == http.StatusServiceUnavailable {
+		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		msg = http.StatusText(code)
+	}
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
