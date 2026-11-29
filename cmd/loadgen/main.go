@@ -68,7 +68,7 @@ func run(url string, workers, concurrency, workflows, starters, rate int) error 
 		workersAt = time.Now()
 		for i := range workers {
 			w := &chronos.Worker{Client: c, ID: fmt.Sprintf("%s-w%d", name, i), Queues: []string{name}, Handlers: h, Concurrency: concurrency, Log: quiet}
-			go w.Run(ctx)
+			go func() { _ = w.Run(ctx) }()
 		}
 	}
 	if rate > 0 {

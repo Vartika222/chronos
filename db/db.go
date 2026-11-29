@@ -31,7 +31,7 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 	sub, _ := fs.Sub(migrations, "migrations")
 	// Advisory lock so several servers starting at once don't race the migration.
 	locker, err := lock.NewPostgresSessionLocker()

@@ -46,7 +46,7 @@ func TestEndToEndWithSDKWorkers(t *testing.T) {
 	}
 	for i := range 3 {
 		w := &chronos.Worker{Client: c, ID: fmt.Sprintf("worker-%d", i), Queues: []string{"orders"}, Handlers: handlers, Concurrency: 4, Log: log}
-		go w.Run(ctx)
+		go func() { _ = w.Run(ctx) }()
 	}
 
 	const n = 30
