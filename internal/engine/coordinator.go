@@ -53,7 +53,7 @@ type StartRequest struct {
 func (e *Engine) StartExecution(ctx context.Context, r StartRequest) (string, error) {
 	id, err := e.start(ctx, r)
 	if isUniqueViolation(err, "idempotency_record_pkey") {
-		return e.start(ctx, r) // a concurrent duplicate committed first; this run finds its record
+		id, err = e.start(ctx, r) // a concurrent duplicate committed first; this run finds its record
 	}
 	return id, err
 }
@@ -70,6 +70,7 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	reqHash := hex.EncodeToString(h[:])
 
 	var id string
+	var ready map[string]int
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
 		if r.IdempotencyKey != "" {
 			var prevHash string
@@ -111,15 +112,20 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 		if err := appendEvent(ctx, tx, id, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": version}); err != nil {
 			return err
 		}
-		if err := e.advance(ctx, tx, &execution{id: id, status: "RUNNING", wf: wf}); err != nil {
+		x := &execution{id: id, status: "RUNNING", wf: wf}
+		if err := e.advance(ctx, tx, x); err != nil {
 			return err
 		}
+		ready = x.ready
 		if r.IdempotencyKey != "" {
 			_, err = tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
 				r.IdempotencyKey, reqHash, map[string]string{"id": id})
 		}
 		return err
 	})
+	if err == nil {
+		e.kick(ready)
+	}
 	return id, err
 }
 
@@ -136,7 +142,8 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		return err
 	}
 
-	done, scheduled := 0, false
+	done := 0
+	b := &pgx.Batch{} // all scheduling writes go in one round trip
 	for _, s := range x.wf.Steps {
 		if status[s.ID] == "COMPLETED" {
 			done++
@@ -152,20 +159,18 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		if !ready {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `
+		b.Queue(`
 			WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
-			INSERT INTO task (step_execution_id, execution_id, queue, status) SELECT id, $1, $3, 'READY' FROM s`,
-			x.id, s.ID, s.Queue); err != nil {
-			return err
+			INSERT INTO task (step_execution_id, execution_id, queue, priority, status) SELECT id, $1, $3, $4, 'READY' FROM s`,
+			x.id, s.ID, s.Queue, s.Priority)
+		b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue})
+		if x.ready == nil {
+			x.ready = map[string]int{}
 		}
-		if err := appendEvent(ctx, tx, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue}); err != nil {
-			return err
-		}
-		scheduled = true
+		x.ready[s.Queue]++
 	}
-	if scheduled {
-		// Delivered on commit; wakes long-polling dispatchers on every server.
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, notifyChannel); err != nil {
+	if b.Len() > 0 {
+		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
 	}
@@ -191,17 +196,13 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 		out = output
 	}
 	return e.withLease(ctx, taskID, token, func(tx pgx.Tx, x *execution, t *taskRow) error {
-		if _, err := tx.Exec(ctx, `UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, t.id); err != nil {
-			return err
-		}
-		if err := endAttempt(ctx, tx, t, "COMPLETED", ""); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`,
-			t.stepExecID, out, t.attempts); err != nil {
-			return err
-		}
-		if err := appendEvent(ctx, tx, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker}); err != nil {
+		// One round trip for the four writes; still inside the transaction, so still all-or-nothing.
+		b := &pgx.Batch{}
+		b.Queue(`UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, t.id)
+		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "")
+		b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`, t.stepExecID, out, t.attempts)
+		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker})
+		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
 		return e.advance(ctx, tx, x)
@@ -267,9 +268,11 @@ func (e *Engine) lockTask(ctx context.Context, tx pgx.Tx, taskID int64) (*execut
 
 // withLease runs fn only if the caller's fencing token still holds the task's lease.
 func (e *Engine) withLease(ctx context.Context, taskID, token int64, fn func(pgx.Tx, *execution, *taskRow) error) error {
-	return e.inTx(ctx, func(tx pgx.Tx) error {
-		x, t, err := e.lockTask(ctx, tx, taskID)
-		if err != nil {
+	var x *execution
+	err := e.inTx(ctx, func(tx pgx.Tx) error {
+		var t *taskRow
+		var err error
+		if x, t, err = e.lockTask(ctx, tx, taskID); err != nil {
 			return err
 		}
 		if t.status != "LEASED" || t.token != token {
@@ -277,11 +280,16 @@ func (e *Engine) withLease(ctx context.Context, taskID, token int64, fn func(pgx
 		}
 		return fn(tx, x, t)
 	})
+	if err == nil {
+		e.kick(x.ready)
+	}
+	return err
 }
 
+const endAttemptSQL = `UPDATE attempt SET ended_at = now(), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`
+
 func endAttempt(ctx context.Context, tx pgx.Tx, t *taskRow, result, msg string) error {
-	_, err := tx.Exec(ctx, `UPDATE attempt SET ended_at = now(), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`,
-		t.id, t.attempts, result, msg)
+	_, err := tx.Exec(ctx, endAttemptSQL, t.id, t.attempts, result, msg)
 	return err
 }
 
@@ -309,6 +317,9 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 		}
 		if _, err := tx.Exec(ctx, `UPDATE step_execution SET attempt = $2, error = $3 WHERE id = $1`, t.stepExecID, t.attempts, msg); err != nil {
 			return err
+		}
+		if delay == 0 {
+			x.ready = map[string]int{t.step.Queue: 1} // a delayed retry is found by PollRecheck instead
 		}
 		return appendEvent(ctx, tx, x.id, evtType, evt)
 	}

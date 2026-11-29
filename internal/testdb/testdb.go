@@ -7,25 +7,50 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 
 	"chronos/db"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
-// New creates a database, migrates it and drops it when the test ends.
-// CHRONOS_TEST_DATABASE_URL must be a postgres:// URL for a role allowed to CREATE DATABASE;
-// tests are skipped without it.
-// shortcut: needs an external Postgres; swap in testcontainers-go once Docker runs in CI.
-func New(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("CHRONOS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CHRONOS_TEST_DATABASE_URL not set")
+var (
+	containerOnce sync.Once
+	containerURL  string
+	containerErr  error
+)
+
+// baseURL is CHRONOS_TEST_DATABASE_URL if set, otherwise a Postgres 17 container started
+// once per test binary (Testcontainers' reaper removes it when the process exits).
+func baseURL(ctx context.Context) (string, error) {
+	if u := os.Getenv("CHRONOS_TEST_DATABASE_URL"); u != "" {
+		return u, nil
 	}
+	containerOnce.Do(func() {
+		var c *postgres.PostgresContainer
+		c, containerErr = postgres.Run(ctx, "postgres:17",
+			postgres.WithDatabase("chronos"), postgres.WithUsername("chronos"), postgres.WithPassword("chronos"),
+			postgres.BasicWaitStrategies())
+		if containerErr == nil {
+			containerURL, containerErr = c.ConnectionString(ctx, "sslmode=disable")
+		}
+	})
+	return containerURL, containerErr
+}
+
+// New creates a database, migrates it and drops it when the test ends.
+// Set CHRONOS_TEST_DATABASE_URL (a postgres:// URL for a role allowed to CREATE DATABASE)
+// to reuse a running Postgres; otherwise Docker must be running.
+func New(t testing.TB) *pgxpool.Pool {
+	t.Helper()
 	ctx := context.Background()
+	base, err := baseURL(ctx)
+	if err != nil {
+		t.Fatalf("no test database: set CHRONOS_TEST_DATABASE_URL or start Docker: %v", err)
+	}
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		t.Fatal(err)

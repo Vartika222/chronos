@@ -20,8 +20,11 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 	n := 0
 	for _, id := range ids {
 		reclaimed := false
+		var x *execution
 		err := e.inTx(ctx, func(tx pgx.Tx) error {
-			x, t, err := e.lockTask(ctx, tx, id)
+			var t *taskRow
+			var err error
+			x, t, err = e.lockTask(ctx, tx, id)
 			if err != nil {
 				return err
 			}
@@ -36,6 +39,7 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 		}
 		if reclaimed {
 			n++
+			e.kick(x.ready)
 		}
 	}
 	return n, nil

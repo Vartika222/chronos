@@ -351,3 +351,12 @@ func TestIdempotentStart(t *testing.T) {
 		t.Errorf("key reuse with different input: err = %v, want ErrConflict", err)
 	}
 }
+
+func TestHigherPriorityClaimedFirst(t *testing.T) {
+	e, _ := newEngine(t)
+	low := start(t, e, spec.Workflow{Name: "low", Steps: []spec.Step{{ID: "s", Queue: "q"}}})
+	high := start(t, e, spec.Workflow{Name: "high", Steps: []spec.Step{{ID: "s", Queue: "q", Priority: 10}}})
+	if got := poll(t, e, "w").ExecutionID; got != high {
+		t.Fatalf("claimed %s first, want high-priority %s (low was %s)", got, high, low)
+	}
+}

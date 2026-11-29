@@ -213,8 +213,10 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, v any, err error)
 		code = http.StatusServiceUnavailable // client went away or server shutting down
 	}
 	msg := err.Error()
-	if code == http.StatusInternalServerError || code == http.StatusServiceUnavailable {
+	if code == http.StatusInternalServerError {
 		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	if code >= 500 {
 		msg = http.StatusText(code)
 	}
 	writeJSON(w, code, map[string]string{"error": msg})

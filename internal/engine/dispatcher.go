@@ -29,35 +29,49 @@ func (e *Engine) Poll(ctx context.Context, workerID string, queues []string, wai
 	if workerID == "" || len(queues) == 0 {
 		return nil, fmt.Errorf("%w: worker_id and queues are required", ErrInvalid)
 	}
-	if _, err := e.pool.Exec(ctx, `
-		INSERT INTO worker (id, queues) VALUES ($1, $2)
-		ON CONFLICT (id) DO UPDATE SET queues = $2, last_heartbeat = now(), status = 'ACTIVE'`, workerID, queues); err != nil {
-		return nil, err
+	if last, ok := e.seen.Load(workerID); !ok || time.Since(last.(time.Time)) > 5*time.Second {
+		if _, err := e.pool.Exec(ctx, `
+			INSERT INTO worker (id, queues) VALUES ($1, $2)
+			ON CONFLICT (id) DO UPDATE SET queues = $2, last_heartbeat = now(), status = 'ACTIVE'`, workerID, queues); err != nil {
+			return nil, err
+		}
+		e.seen.Store(workerID, time.Now())
 	}
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	for {
-		wake := e.wakeChan() // taken before the claim so a NOTIFY in between isn't missed
+		woken := e.waiters.add(queues) // registered before the claim so a wake-up in between isn't missed
 		t, err := e.claim(ctx, workerID, queues)
 		if err != nil || t != nil {
+			e.waiters.forget(queues, woken)
 			return t, err
 		}
+		stop := false
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			return nil, nil
-		case <-wake:
+		case <-woken: // a task was made ready on one of our queues: claim again
 		case <-time.After(e.PollRecheck):
+		case <-ctx.Done():
+			stop, err = true, ctx.Err()
+		case <-deadline.C:
+			stop = true
+		}
+		// Always unregister: woken may still be listed on our other queues, and a wake-up landing
+		// there after this point must be passed on, not lost.
+		e.waiters.forget(queues, woken)
+		if stop {
+			return nil, err
 		}
 	}
 }
 
+// claim leases one ready task, records the attempt and reads the payload in a single statement
+// (one round trip; a single statement is atomic, so the lease and attempt commit together).
 func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*Task, error) {
 	t := &Task{}
-	var stepExecID int64
-	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `
+	var name string
+	var version int
+	err := e.pool.QueryRow(ctx, `
+		WITH c AS (
 			UPDATE task SET status = 'LEASED', lease_owner = $1, lease_expires_at = now() + make_interval(secs => $3),
 				fencing_token = fencing_token + 1, attempts = attempts + 1
 			WHERE id = (
@@ -65,48 +79,31 @@ func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*
 				WHERE status = 'READY' AND queue = ANY($2) AND available_at <= now()
 				ORDER BY priority DESC, available_at
 				FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, execution_id, step_execution_id, fencing_token, attempts, lease_expires_at`,
-			workerID, queues, e.LeaseTTL.Seconds()).
-			Scan(&t.ID, &t.ExecutionID, &stepExecID, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token) VALUES ($1, $2, $3, $4)`,
-			t.ID, t.Attempt, workerID, t.FencingToken)
-		return err
-	})
+			RETURNING id, execution_id, step_execution_id, fencing_token, attempts, lease_expires_at),
+		a AS (
+			INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token)
+			SELECT id, attempts, $1, fencing_token FROM c)
+		SELECT c.id, c.execution_id, c.fencing_token, c.attempts, c.lease_expires_at,
+		       x.def_name, x.def_version, x.input, s.step_id,
+		       -- outputs of completed steps; they never change once written, so reading them here is safe
+		       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
+		                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}')
+		FROM c JOIN step_execution s ON s.id = c.step_execution_id JOIN workflow_execution x ON x.id = c.execution_id`,
+		workerID, queues, e.LeaseTTL.Seconds()).
+		Scan(&t.ID, &t.ExecutionID, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-
-	// The lease is committed; if building the payload fails, the lease simply expires and the task is retried.
-	// Inputs and completed outputs never change once written, so reading them without locks is safe.
-	var name string
-	var version int
-	err = e.pool.QueryRow(ctx, `
-		SELECT x.def_name, x.def_version, x.input, s.step_id
-		FROM step_execution s JOIN workflow_execution x ON x.id = s.execution_id WHERE s.id = $1`, stepExecID).
-		Scan(&name, &version, &t.Input, &t.StepID)
-	if err != nil {
-		return nil, err
-	}
+	// The lease is committed; if this lookup fails, the lease simply expires and the task is retried.
 	wf, err := e.workflow(ctx, e.pool, name, version)
 	if err != nil {
 		return nil, err
 	}
 	t.Activity = wf.Step(t.StepID).ActivityName()
 	t.IdempotencyKey = t.ExecutionID + ":" + t.StepID
-	rows, err := e.pool.Query(ctx, `SELECT step_id, output FROM step_execution WHERE execution_id = $1 AND status = 'COMPLETED'`, t.ExecutionID)
-	if err != nil {
-		return nil, err
-	}
-	t.Results = map[string]json.RawMessage{}
-	var id string
-	var out json.RawMessage
-	_, err = pgx.ForEachRow(rows, []any{&id, &out}, func() error { t.Results[id] = out; return nil })
-	return t, err
+	return t, nil
 }
 
 // Heartbeat extends a lease. ErrStaleToken means the lease was lost and the worker should abandon the task.

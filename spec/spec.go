@@ -21,6 +21,7 @@ type Step struct {
 	Queue     string       `json:"queue"`
 	DependsOn []string     `json:"depends_on,omitempty"`
 	Retry     *RetryPolicy `json:"retry,omitempty"`
+	Priority  int          `json:"priority,omitempty"` // higher is claimed first within a queue
 }
 
 type RetryPolicy struct {

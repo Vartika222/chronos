@@ -1,3 +1,4 @@
 /chronos-server
 /order
 *.test
+testdata/rapid/

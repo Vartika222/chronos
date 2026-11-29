@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,22 +39,27 @@ type Engine struct {
 	PollRecheck   time.Duration // long-poll recheck when no NOTIFY arrives (catches backoffs coming due)
 
 	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
+	seen sync.Map // worker id -> time of last registry write from Poll
 
-	mu   sync.Mutex
-	wake chan struct{} // closed and replaced whenever a task may have become ready
+	id        string // this instance, so it can ignore its own NOTIFYs
+	waiters   waiters
+	pendingMu sync.Mutex
+	pending   map[string]int // ready counts per queue not yet sent to other servers
+	notify    chan struct{}  // buffered(1): a NOTIFY is pending; further kicks coalesce into it
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 	return &Engine{
 		pool: pool, log: log,
 		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second,
-		wake: make(chan struct{}),
+		id: rand.Text(), pending: map[string]int{}, notify: make(chan struct{}, 1),
 	}
 }
 
 // Run listens for task notifications and sweeps expired leases until ctx is done.
 func (e *Engine) Run(ctx context.Context) {
 	go e.listen(ctx)
+	go e.notifier(ctx)
 	t := time.NewTicker(e.SweepInterval)
 	defer t.Stop()
 	for {
@@ -68,47 +74,6 @@ func (e *Engine) Run(ctx context.Context) {
 			}
 		}
 	}
-}
-
-func (e *Engine) listen(ctx context.Context) {
-	for ctx.Err() == nil {
-		if err := e.listenOnce(ctx); err != nil && ctx.Err() == nil {
-			e.log.Error("listen", "err", err)
-			time.Sleep(time.Second)
-		}
-	}
-}
-
-func (e *Engine) listenOnce(ctx context.Context) error {
-	conn, err := e.pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
-		return err
-	}
-	e.signal() // we may have missed notifications while reconnecting
-	for {
-		// shortcut: every notification wakes every poller regardless of queue; per-queue channels if herds show up in profiles.
-		if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
-			return err
-		}
-		e.signal()
-	}
-}
-
-func (e *Engine) signal() {
-	e.mu.Lock()
-	close(e.wake)
-	e.wake = make(chan struct{})
-	e.mu.Unlock()
-}
-
-func (e *Engine) wakeChan() <-chan struct{} {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.wake
 }
 
 func (e *Engine) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
@@ -144,6 +109,7 @@ type execution struct {
 	id     string
 	status string
 	wf     *spec.Workflow
+	ready  map[string]int // tasks made ready in this transaction, per queue; kicked after commit
 }
 
 // lockExecution takes the row lock that serialises every transition of one execution.
@@ -165,9 +131,10 @@ func (e *Engine) lockExecution(ctx context.Context, tx pgx.Tx, id string) (*exec
 // appendEvent writes the next history event. The execution's version column is the sequence
 // counter, so seq numbers are gapless and the UPDATE also serialises concurrent writers.
 func appendEvent(ctx context.Context, tx pgx.Tx, execID, typ string, data any) error {
-	_, err := tx.Exec(ctx, `
-		WITH v AS (UPDATE workflow_execution SET version = version + 1, updated_at = now() WHERE id = $1 RETURNING version)
-		INSERT INTO history_event (execution_id, seq, type, data) SELECT $1, version, $2, $3 FROM v`,
-		execID, typ, data)
+	_, err := tx.Exec(ctx, appendEventSQL, execID, typ, data)
 	return err
 }
+
+const appendEventSQL = `
+	WITH v AS (UPDATE workflow_execution SET version = version + 1, updated_at = now() WHERE id = $1 RETURNING version)
+	INSERT INTO history_event (execution_id, seq, type, data) SELECT $1, version, $2, $3 FROM v`
