@@ -8,7 +8,7 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 
 | Phase | State | Proof you can rerun |
 | --- | --- | --- |
-| 1 Foundations | Done, CI awaiting first run | CI on every push: lint, `go test -race` with Testcontainers, chaos script ([ci.yml](.github/workflows/ci.yml)); ADRs in [docs/adr](docs/adr) |
+| 1 Foundations | Done | CI on every push: lint, `go test -race` with Testcontainers, chaos script ([ci.yml](.github/workflows/ci.yml)); ADRs in [docs/adr](docs/adr) |
 | 2 Core state machine | Done | DAG validation; gapless history; property tests over random DAGs and random worker behaviour ([property_test.go](internal/engine/property_test.go)) |
 | 3 Distributed dispatch | Done | `SKIP LOCKED` claims, per-queue long-poll wake-ups, priorities, Go SDK; ~1,000 tasks/s and p95 14 ms measured ([benchmarks](docs/benchmarks.md)) |
 | 4 Leases and fencing | Done | [chaos/kill_worker.sh](chaos/kill_worker.sh): SIGKILL a worker mid-run across two servers, invariants checked in SQL |
