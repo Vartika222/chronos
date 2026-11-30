@@ -19,6 +19,8 @@ func TestValidate(t *testing.T) {
 		{"missing dep", []Step{step("a", "nope")}, "unknown step"},
 		{"duplicate", []Step{step("a"), step("a")}, "duplicate"},
 		{"no queue", []Step{{ID: "a"}}, "queue"},
+		{"bad queue", []Step{{ID: "a", Queue: strings.Repeat("q", 129)}}, "queue"},
+		{"priority overflow", []Step{{ID: "a", Queue: "q", Priority: 1 << 31}}, "priority"},
 		{"empty", nil, "no steps"},
 	}
 	for _, c := range cases {

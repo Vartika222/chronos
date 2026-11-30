@@ -45,13 +45,14 @@ func (w *waiters) forget(queues []string, ch chan string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, q := range queues {
-		list := w.byQueue[q]
-		for i, c := range list {
-			if c == ch {
-				w.byQueue[q] = append(list[:i], list[i+1:]...)
-				break
+		// Remove every occurrence: queues may repeat a name, and add registers ch once per entry.
+		kept := w.byQueue[q][:0]
+		for _, c := range w.byQueue[q] {
+			if c != ch {
+				kept = append(kept, c)
 			}
 		}
+		w.setLocked(q, kept)
 	}
 	select {
 	case q := <-ch:
@@ -81,7 +82,16 @@ func (w *waiters) wakeLocked(queue string, n int) {
 		default: // already woken via another of its queues
 		}
 	}
-	w.byQueue[queue] = list
+	w.setLocked(queue, list)
+}
+
+// setLocked stores a queue's waiters, dropping the key when empty so client-chosen queue names don't pile up.
+func (w *waiters) setLocked(queue string, list []chan string) {
+	if len(list) == 0 {
+		delete(w.byQueue, queue)
+	} else {
+		w.byQueue[queue] = list
+	}
 }
 
 func (w *waiters) wakeAll() {
@@ -92,9 +102,22 @@ func (w *waiters) wakeAll() {
 	}
 }
 
+// maxNotifyPayload keeps under Postgres's 8000-byte NOTIFY payload limit.
+const maxNotifyPayload = 7900
+
 type notification struct {
 	From  string         `json:"from"`
 	Ready map[string]int `json:"ready"`
+}
+
+// payload encodes n, or returns "" if it would exceed the NOTIFY limit: receivers can't parse an
+// empty payload, so they wake all their pollers instead.
+func (n notification) payload() string {
+	b, _ := json.Marshal(n)
+	if len(b) > maxNotifyPayload {
+		return ""
+	}
+	return string(b)
 }
 
 // kick is called after a commit that made tasks ready: ready counts new tasks per queue.
@@ -125,8 +148,7 @@ func (e *Engine) notifier(ctx context.Context) {
 		n := notification{From: e.id, Ready: e.pending}
 		e.pending = map[string]int{}
 		e.pendingMu.Unlock()
-		payload, _ := json.Marshal(n)
-		if _, err := e.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, string(payload)); err != nil && ctx.Err() == nil {
+		if _, err := e.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, n.payload()); err != nil && ctx.Err() == nil {
 			e.log.Warn("notify", "err", err)
 		}
 	}

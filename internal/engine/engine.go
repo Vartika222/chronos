@@ -39,7 +39,7 @@ type Engine struct {
 	PollRecheck   time.Duration // long-poll recheck when no NOTIFY arrives (catches backoffs coming due)
 
 	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
-	seen sync.Map // worker id -> time of last registry write from Poll
+	seen sync.Map // worker id -> seenWorker: last registry write from Poll
 
 	id        string // this instance, so it can ignore its own NOTIFYs
 	waiters   waiters
@@ -67,6 +67,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			e.pruneSeen()
 			if n, err := e.SweepOnce(ctx); err != nil && ctx.Err() == nil {
 				e.log.Error("sweep", "err", err)
 			} else if n > 0 {
@@ -102,30 +103,6 @@ func (e *Engine) workflow(ctx context.Context, q queryer, name string, version i
 	}
 	e.defs.Store(key, w)
 	return w, nil
-}
-
-// execution is the locked view of one workflow run that coordinator decisions are made from.
-type execution struct {
-	id     string
-	status string
-	wf     *spec.Workflow
-	ready  map[string]int // tasks made ready in this transaction, per queue; kicked after commit
-}
-
-// lockExecution takes the row lock that serialises every transition of one execution.
-func (e *Engine) lockExecution(ctx context.Context, tx pgx.Tx, id string) (*execution, error) {
-	x := &execution{id: id}
-	var name string
-	var version int
-	err := tx.QueryRow(ctx, `SELECT status, def_name, def_version FROM workflow_execution WHERE id = $1 FOR UPDATE`, id).
-		Scan(&x.status, &name, &version)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	} else if err != nil {
-		return nil, err
-	}
-	x.wf, err = e.workflow(ctx, tx, name, version)
-	return x, err
 }
 
 // appendEvent writes the next history event. The execution's version column is the sequence

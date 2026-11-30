@@ -57,7 +57,7 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | --- | --- |
 | `cmd/chronos-server` | One binary: API, coordinator, dispatcher, sweeper |
 | `cmd/loadgen` | Throughput and latency benchmark |
-| `internal/engine` | `coordinator.go` (transitions, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups) |
+| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `coordinator.go` (start, complete, fail, cancel, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups) |
 | `chaos` | Kill-a-worker script and SQL invariant checker |
 | `internal/api` | REST handlers |
 | `spec` | Workflow definition types, validation, backoff |

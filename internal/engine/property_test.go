@@ -29,7 +29,9 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 		maxAttempts := map[string]int{}
 		for i := range n {
 			s := spec.Step{ID: fmt.Sprintf("s%d", i), Queue: name,
-				Retry: &spec.RetryPolicy{MaxAttempts: rapid.IntRange(1, 3).Draw(rt, "max"), BackoffCoefficient: 1}}
+				Retry: &spec.RetryPolicy{MaxAttempts: rapid.IntRange(1, 3).Draw(rt, "max"), BackoffCoefficient: 1,
+					// 0 retries at once (pollers are kicked); >0 is delayed and found only by PollRecheck
+					InitialIntervalMS: rapid.SampledFrom([]int64{0, 0, 30}).Draw(rt, "backoff_ms")}}
 			for j := range i {
 				if rapid.IntRange(0, 2).Draw(rt, "dep") == 0 {
 					s.DependsOn = append(s.DependsOn, fmt.Sprintf("s%d", j))
@@ -126,16 +128,28 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 		if err != nil {
 			rt.Fatal(err)
 		}
+		seen := 0
 		for rows.Next() {
 			var step string
 			var ok, total, open int
-			_ = rows.Scan(&step, &ok, &total, &open)
+			if err := rows.Scan(&step, &ok, &total, &open); err != nil {
+				rt.Fatal(err)
+			}
+			seen++
 			if ok > 1 || total > maxAttempts[step] || open > 0 || (x.Status == "COMPLETED" && ok != 1) {
 				rt.Fatalf("step %s: %d successes, %d attempts (max %d), %d open", step, ok, total, maxAttempts[step], open)
 			}
 		}
+		if err := rows.Err(); err != nil {
+			rt.Fatal(err)
+		}
+		if seen == 0 {
+			rt.Fatal("no attempts recorded")
+		}
 		var live int
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM task WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, id).Scan(&live)
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM task WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, id).Scan(&live); err != nil {
+			rt.Fatal(err)
+		}
 		if live != 0 {
 			rt.Fatalf("%d tasks still live after %s", live, x.Status)
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ type Task struct {
 	FencingToken   int64                      `json:"fencing_token"`
 	ExecutionID    string                     `json:"execution_id"`
 	StepID         string                     `json:"step_id"`
+	Queue          string                     `json:"queue"`
 	Activity       string                     `json:"activity"`
 	Attempt        int                        `json:"attempt"`
 	IdempotencyKey string                     `json:"idempotency_key"` // stable across retries of this step
@@ -24,31 +26,55 @@ type Task struct {
 	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`
 }
 
+const registryThrottle = 5 * time.Second
+
+type seenWorker struct {
+	at     time.Time
+	queues string
+}
+
+// pruneSeen drops throttle entries past the window, so ephemeral worker ids don't accumulate.
+func (e *Engine) pruneSeen() {
+	e.seen.Range(func(k, v any) bool {
+		if time.Since(v.(seenWorker).at) > registryThrottle {
+			e.seen.Delete(k)
+		}
+		return true
+	})
+}
+
 // Poll claims a ready task from one of queues, waiting up to wait for one. Returns nil, nil on timeout.
 func (e *Engine) Poll(ctx context.Context, workerID string, queues []string, wait time.Duration) (*Task, error) {
 	if workerID == "" || len(queues) == 0 {
 		return nil, fmt.Errorf("%w: worker_id and queues are required", ErrInvalid)
 	}
-	if last, ok := e.seen.Load(workerID); !ok || time.Since(last.(time.Time)) > 5*time.Second {
+	// Registry writes are throttled per worker, but a changed queue list is written at once.
+	key := strings.Join(queues, ",")
+	if last, ok := e.seen.Load(workerID); !ok || last.(seenWorker).queues != key || time.Since(last.(seenWorker).at) > registryThrottle {
 		if _, err := e.pool.Exec(ctx, `
 			INSERT INTO worker (id, queues) VALUES ($1, $2)
 			ON CONFLICT (id) DO UPDATE SET queues = $2, last_heartbeat = now(), status = 'ACTIVE'`, workerID, queues); err != nil {
 			return nil, err
 		}
-		e.seen.Store(workerID, time.Now())
+		e.seen.Store(workerID, seenWorker{at: time.Now(), queues: key})
 	}
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
+	wokenFor := "" // queue of the wake-up this poller consumed, if any
 	for {
 		woken := e.waiters.add(queues) // registered before the claim so a wake-up in between isn't missed
 		t, err := e.claim(ctx, workerID, queues)
 		if err != nil || t != nil {
 			e.waiters.forget(queues, woken)
+			if t != nil && wokenFor != "" && t.Queue != wokenFor {
+				e.waiters.wake(wokenFor, 1) // we took a task from another queue; the one we were woken for still waits
+			}
 			return t, err
 		}
+		wokenFor = ""
 		stop := false
 		select {
-		case <-woken: // a task was made ready on one of our queues: claim again
+		case wokenFor = <-woken: // a task was made ready on one of our queues: claim again
 		case <-time.After(e.PollRecheck):
 		case <-ctx.Done():
 			stop, err = true, ctx.Err()
@@ -79,18 +105,18 @@ func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*
 				WHERE status = 'READY' AND queue = ANY($2) AND available_at <= now()
 				ORDER BY priority DESC, available_at
 				FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, execution_id, step_execution_id, fencing_token, attempts, lease_expires_at),
+			RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at),
 		a AS (
 			INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token)
 			SELECT id, attempts, $1, fencing_token FROM c)
-		SELECT c.id, c.execution_id, c.fencing_token, c.attempts, c.lease_expires_at,
+		SELECT c.id, c.execution_id, c.queue, c.fencing_token, c.attempts, c.lease_expires_at,
 		       x.def_name, x.def_version, x.input, s.step_id,
 		       -- outputs of completed steps; they never change once written, so reading them here is safe
 		       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
 		                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}')
 		FROM c JOIN step_execution s ON s.id = c.step_execution_id JOIN workflow_execution x ON x.id = c.execution_id`,
 		workerID, queues, e.LeaseTTL.Seconds()).
-		Scan(&t.ID, &t.ExecutionID, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results)
+		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {

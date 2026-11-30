@@ -69,63 +69,36 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s", r.Workflow, r.Version, r.Input))
 	reqHash := hex.EncodeToString(h[:])
 
+	if r.IdempotencyKey != "" {
+		var prevHash string
+		var resp struct {
+			ID string `json:"id"`
+		}
+		err := e.pool.QueryRow(ctx, `SELECT request_hash, response FROM idempotency_record WHERE key = $1`, r.IdempotencyKey).Scan(&prevHash, &resp)
+		if err == nil {
+			if prevHash != reqHash {
+				return "", fmt.Errorf("%w: idempotency key reused with a different request", ErrConflict)
+			}
+			return resp.ID, nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+	}
+
 	var id string
-	var ready map[string]int
-	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		if r.IdempotencyKey != "" {
-			var prevHash string
-			var resp struct {
-				ID string `json:"id"`
-			}
-			err := tx.QueryRow(ctx, `SELECT request_hash, response FROM idempotency_record WHERE key = $1`, r.IdempotencyKey).Scan(&prevHash, &resp)
-			if err == nil {
-				if prevHash != reqHash {
-					return fmt.Errorf("%w: idempotency key reused with a different request", ErrConflict)
-				}
-				id = resp.ID
-				return nil
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		version := r.Version
-		if version == 0 {
-			if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM workflow_definition WHERE name = $1`, r.Workflow).Scan(&version); err != nil {
-				return err
-			}
-		}
-		wf, err := e.workflow(ctx, tx, r.Workflow, version)
-		if err != nil {
+	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+		id = x.id
+		if err := appendEvent(ctx, tx, id, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version}); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO workflow_execution (def_name, def_version, status, input) VALUES ($1, $2, 'RUNNING', $3) RETURNING id`,
-			r.Workflow, version, input).Scan(&id); err != nil {
-			return err
+		if r.IdempotencyKey == "" {
+			return nil
 		}
-		stepIDs := make([]string, len(wf.Steps))
-		for i, s := range wf.Steps {
-			stepIDs[i] = s.ID
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO step_execution (execution_id, step_id, status) SELECT $1, unnest($2::text[]), 'PENDING'`, id, stepIDs); err != nil {
-			return err
-		}
-		if err := appendEvent(ctx, tx, id, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": version}); err != nil {
-			return err
-		}
-		x := &execution{id: id, status: "RUNNING", wf: wf}
-		if err := e.advance(ctx, tx, x); err != nil {
-			return err
-		}
-		ready = x.ready
-		if r.IdempotencyKey != "" {
-			_, err = tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
-				r.IdempotencyKey, reqHash, map[string]string{"id": id})
-		}
+		// A concurrent duplicate that commits first makes this insert fail; StartExecution retries and finds it.
+		_, err := tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
+			r.IdempotencyKey, reqHash, map[string]string{"id": id})
 		return err
 	})
-	if err == nil {
-		e.kick(ready)
-	}
 	return id, err
 }
 
@@ -161,7 +134,8 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		}
 		b.Queue(`
 			WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
-			INSERT INTO task (step_execution_id, execution_id, queue, priority, status) SELECT id, $1, $3, $4, 'READY' FROM s`,
+			INSERT INTO task (step_execution_id, execution_id, queue, priority, status, available_at)
+			SELECT id, $1, $3, $4, 'READY', clock_timestamp() FROM s`, // statement time, not transaction start: closer to when it becomes claimable
 			x.id, s.ID, s.Queue, s.Priority)
 		b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue})
 		if x.ready == nil {
@@ -195,95 +169,29 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 		}
 		out = output
 	}
-	return e.withLease(ctx, taskID, token, func(tx pgx.Tx, x *execution, t *taskRow) error {
+	return e.transition(ctx, e.leasedTask(taskID, token), func(tx pgx.Tx, x *execution, t *taskRow) error {
 		// One round trip for the four writes; still inside the transaction, so still all-or-nothing.
 		b := &pgx.Batch{}
 		b.Queue(`UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, t.id)
 		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "")
 		b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`, t.stepExecID, out, t.attempts)
 		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker})
-		if err := tx.SendBatch(ctx, b).Close(); err != nil {
-			return err
-		}
-		return e.advance(ctx, tx, x)
+		return tx.SendBatch(ctx, b).Close()
 	})
 }
 
 // FailTask records a failed attempt and retries it per the step's policy, unless nonRetryable.
 func (e *Engine) FailTask(ctx context.Context, taskID, token int64, msg string, nonRetryable bool) error {
-	return e.withLease(ctx, taskID, token, func(tx pgx.Tx, x *execution, t *taskRow) error {
+	return e.transition(ctx, e.leasedTask(taskID, token), func(tx pgx.Tx, x *execution, t *taskRow) error {
 		return e.failAttempt(ctx, tx, x, t, "FAILED", msg, nonRetryable)
 	})
 }
 
 // Cancel stops a running execution. Leased tasks lose their lease; workers' late reports are rejected.
 func (e *Engine) Cancel(ctx context.Context, execID string) error {
-	return e.inTx(ctx, func(tx pgx.Tx) error {
-		x, err := e.lockExecution(ctx, tx, execID)
-		if err != nil {
-			return err
-		}
-		if x.status != "RUNNING" {
-			return fmt.Errorf("%w: execution is %s", ErrConflict, x.status)
-		}
+	return e.transition(ctx, e.existingExecution(execID), func(tx pgx.Tx, x *execution, _ *taskRow) error {
 		return endWorkflow(ctx, tx, x, "CANCELLED", "cancelled")
 	})
-}
-
-type taskRow struct {
-	id, token, stepExecID int64
-	status, stepID        string
-	worker                string
-	attempts              int
-	expired               bool
-	step                  *spec.Step
-}
-
-// lockTask locks a task's execution, then the task (see lock order in engine.go).
-func (e *Engine) lockTask(ctx context.Context, tx pgx.Tx, taskID int64) (*execution, *taskRow, error) {
-	var execID string
-	err := tx.QueryRow(ctx, `SELECT execution_id FROM task WHERE id = $1`, taskID).Scan(&execID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrNotFound
-	} else if err != nil {
-		return nil, nil, err
-	}
-	x, err := e.lockExecution(ctx, tx, execID)
-	if err != nil {
-		return nil, nil, err
-	}
-	t := &taskRow{id: taskID}
-	err = tx.QueryRow(ctx, `
-		SELECT t.status, t.fencing_token, t.step_execution_id, t.attempts, coalesce(t.lease_owner, ''),
-		       coalesce(t.lease_expires_at < now(), false), s.step_id
-		FROM task t JOIN step_execution s ON s.id = t.step_execution_id
-		WHERE t.id = $1 FOR UPDATE OF t`, taskID).
-		Scan(&t.status, &t.token, &t.stepExecID, &t.attempts, &t.worker, &t.expired, &t.stepID)
-	if err != nil {
-		return nil, nil, err
-	}
-	t.step = x.wf.Step(t.stepID)
-	return x, t, nil
-}
-
-// withLease runs fn only if the caller's fencing token still holds the task's lease.
-func (e *Engine) withLease(ctx context.Context, taskID, token int64, fn func(pgx.Tx, *execution, *taskRow) error) error {
-	var x *execution
-	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		var t *taskRow
-		var err error
-		if x, t, err = e.lockTask(ctx, tx, taskID); err != nil {
-			return err
-		}
-		if t.status != "LEASED" || t.token != token {
-			return ErrStaleToken
-		}
-		return fn(tx, x, t)
-	})
-	if err == nil {
-		e.kick(x.ready)
-	}
-	return err
 }
 
 const endAttemptSQL = `UPDATE attempt SET ended_at = now(), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`
@@ -358,6 +266,7 @@ func endWorkflow(ctx context.Context, tx pgx.Tx, x *execution, status, msg strin
 			return err
 		}
 	}
+	x.status = status // so the transition knows not to advance
 	return appendEvent(ctx, tx, x.id, "WORKFLOW_"+status, map[string]any{"reason": msg})
 }
 

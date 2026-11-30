@@ -11,7 +11,8 @@ N=${WORKFLOWS:-20}
 cd "$(dirname "$0")/.."
 BIN=$(mktemp -d)
 PIDS=()
-cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; rm -rf "$BIN"; }
+# ${PIDS[@]+...}: an empty array is "unbound" under set -u in bash 3.2 (macOS /bin/bash)
+cleanup() { kill ${PIDS[@]+"${PIDS[@]}"} 2>/dev/null || true; rm -rf "$BIN"; }
 trap cleanup EXIT
 
 go build -o "$BIN/chronos-server" ./cmd/chronos-server

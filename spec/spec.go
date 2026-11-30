@@ -4,6 +4,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"regexp"
 	"time"
@@ -55,8 +56,11 @@ func (w *Workflow) Validate() error {
 		if s.Type != "" && s.Type != "activity" {
 			return fmt.Errorf("step %q: unsupported type %q", s.ID, s.Type)
 		}
-		if s.Queue == "" {
-			return fmt.Errorf("step %q: queue is required", s.ID)
+		if !idRe.MatchString(s.Queue) {
+			return fmt.Errorf("step %q: queue is required and must match %s", s.ID, idRe)
+		}
+		if s.Priority < math.MinInt32 || s.Priority > math.MaxInt32 {
+			return fmt.Errorf("step %q: priority must fit in 32 bits", s.ID)
 		}
 		if r := s.Retry; r != nil && (r.MaxAttempts < 1 || r.InitialIntervalMS < 0 || r.BackoffCoefficient < 1 || r.MaxIntervalMS < 0) {
 			return fmt.Errorf("step %q: invalid retry policy", s.ID)

@@ -1,6 +1,10 @@
 package engine
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 func TestWaitersWakeExactlyNAndForwardUnusedWakeups(t *testing.T) {
 	var w waiters
@@ -37,4 +41,45 @@ func TestWakeWithNoWaitersIsSafe(t *testing.T) {
 	var w waiters
 	w.wake("never-seen", 3)
 	w.wakeAll()
+}
+
+func TestForgetWithDuplicateQueuesLeavesNothingBehind(t *testing.T) {
+	var w waiters
+	ch := w.add([]string{"q", "q"})
+	w.forget([]string{"q", "q"}, ch)
+	if len(w.byQueue) != 0 {
+		t.Fatalf("stale waiters left: %v", w.byQueue)
+	}
+	live := w.add([]string{"q"})
+	w.wake("q", 1)
+	if len(live) != 1 {
+		t.Fatal("wake-up went to a stale channel instead of the live poller")
+	}
+}
+
+func TestOversizedNotifyFallsBackToWakeAll(t *testing.T) {
+	small := notification{From: "s", Ready: map[string]int{"q": 1}}
+	if small.payload() == "" {
+		t.Fatal("small notification dropped")
+	}
+	big := notification{From: "s", Ready: map[string]int{}}
+	for i := range 100 {
+		big.Ready[fmt.Sprintf("%0128d", i)] = 1 // 100 max-length queue names
+	}
+	if p := big.payload(); p != "" {
+		t.Fatalf("oversized payload sent (%d bytes)", len(p))
+	}
+}
+
+func TestPruneSeenDropsOnlyExpiredEntries(t *testing.T) {
+	e := New(nil, nil)
+	e.seen.Store("old", seenWorker{at: time.Now().Add(-2 * registryThrottle)})
+	e.seen.Store("new", seenWorker{at: time.Now()})
+	e.pruneSeen()
+	if _, ok := e.seen.Load("old"); ok {
+		t.Error("expired entry kept")
+	}
+	if _, ok := e.seen.Load("new"); !ok {
+		t.Error("fresh entry dropped")
+	}
 }

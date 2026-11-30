@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,26 +21,21 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 	n := 0
 	for _, id := range ids {
 		reclaimed := false
-		var x *execution
-		err := e.inTx(ctx, func(tx pgx.Tx) error {
-			var t *taskRow
-			var err error
-			x, t, err = e.lockTask(ctx, tx, id)
-			if err != nil {
-				return err
-			}
+		err := e.transition(ctx, e.anyTask(id), func(tx pgx.Tx, x *execution, t *taskRow) error {
 			if t.status != "LEASED" || !t.expired {
 				return nil // a heartbeat, a report or another sweeper got here first
 			}
 			reclaimed = true
 			return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false)
 		})
+		if errors.Is(err, ErrConflict) {
+			continue // the execution ended (e.g. cancelled) after we listed this task
+		}
 		if err != nil {
 			return n, err
 		}
 		if reclaimed {
 			n++
-			e.kick(x.ready)
 		}
 	}
 	return n, nil

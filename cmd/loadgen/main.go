@@ -63,16 +63,21 @@ func run(url string, workers, concurrency, workflows, starters, rate int) error 
 	noop := func(context.Context, *chronos.Task) (any, error) { return nil, nil }
 	h := map[string]chronos.Handler{"validate": noop, "reserve": noop, "charge": noop, "ship": noop, "notify": noop}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var workersAt time.Time
-	startWorkers := func() {
-		workersAt = time.Now()
+	var workersAt time.Time // database clock, like the updated_at it is compared with
+	startWorkers := func() error {
+		if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&workersAt); err != nil {
+			return err
+		}
 		for i := range workers {
 			w := &chronos.Worker{Client: c, ID: fmt.Sprintf("%s-w%d", name, i), Queues: []string{name}, Handlers: h, Concurrency: concurrency, Log: quiet}
 			go func() { _ = w.Run(ctx) }()
 		}
+		return nil
 	}
 	if rate > 0 {
-		startWorkers()
+		if err := startWorkers(); err != nil {
+			return err
+		}
 	}
 
 	fmt.Printf("%d workflows (%d tasks), %d workers x %d, rate %d/s (0 = backlog)\n", workflows, workflows*5, workers, concurrency, rate)
@@ -109,7 +114,9 @@ func run(url string, workers, concurrency, workflows, starters, rate int) error 
 	}
 	startSecs := time.Since(begin).Seconds()
 	if rate == 0 {
-		startWorkers()
+		if err := startWorkers(); err != nil {
+			return err
+		}
 	}
 
 	for {
@@ -135,7 +142,8 @@ func run(url string, workers, concurrency, workflows, starters, rate int) error 
 		return err
 	}
 	secs := lastDone.Sub(workersAt).Seconds()
-	// Dispatch latency: task became ready (available_at) -> a worker claimed it (first attempt started).
+	// Dispatch latency: task became ready (available_at, set at scheduling statement time; it still
+	// includes the rest of that transaction and its commit) -> a worker claimed it (first attempt started).
 	err = pool.QueryRow(ctx, `
 		SELECT count(*), percentile_cont(ARRAY[0.5, 0.95, 0.99]) WITHIN GROUP (
 			ORDER BY extract(epoch FROM a.started_at - t.available_at) * 1000)
@@ -143,6 +151,9 @@ func run(url string, workers, concurrency, workflows, starters, rate int) error 
 		WHERE x.def_name = $1 AND a.attempt_no = 1`, name).Scan(&tasks, &p)
 	if err != nil {
 		return err
+	}
+	if tasks == 0 {
+		return fmt.Errorf("no tasks ran")
 	}
 
 	fmt.Printf("completed:          %d / %d workflows\n", completed, workflows)

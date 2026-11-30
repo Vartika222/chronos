@@ -360,3 +360,54 @@ func TestHigherPriorityClaimedFirst(t *testing.T) {
 		t.Fatalf("claimed %s first, want high-priority %s (low was %s)", got, high, low)
 	}
 }
+
+func TestQueueChangeReachesRegistryWithinThrottle(t *testing.T) {
+	e, _ := newEngine(t)
+	ctx := context.Background()
+	for _, qs := range [][]string{{"a"}, {"a", "b"}} {
+		if _, err := e.Poll(ctx, "w", qs, time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws, err := e.Workers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 1 || fmt.Sprint(ws[0].Queues) != "[a b]" {
+		t.Fatalf("registry = %+v, want worker w on [a b]", ws)
+	}
+}
+
+// A poller woken for queue A that claims a higher-priority task from queue B must pass the A
+// wake-up on. The kick order is random, so a few rounds make the bad order near-certain.
+func TestWakeUpPassedOnWhenClaimingAnotherQueue(t *testing.T) {
+	e, _ := newEngine(t)
+	e.PollRecheck = time.Minute // only a wake-up can deliver the task in time
+	ctx := context.Background()
+	for round := range 5 {
+		qa, qb := fmt.Sprintf("a%d", round), fmt.Sprintf("b%d", round)
+		got := make(chan *engine.Task, 2)
+		pollInto := func(qs ...string) {
+			go func() {
+				task, _ := e.Poll(ctx, "w"+qs[0]+fmt.Sprint(len(qs)), qs, 5*time.Second)
+				got <- task
+			}()
+			time.Sleep(200 * time.Millisecond) // let it register as idle, so registration order is fixed
+		}
+		pollInto(qa, qb) // P1: oldest waiter on A
+		pollInto(qa)     // P2: A only
+		start(t, e, spec.Workflow{Name: "pass" + fmt.Sprint(round), Steps: []spec.Step{
+			{ID: "a", Queue: qa}, {ID: "b", Queue: qb, Priority: 10},
+		}})
+		for range 2 {
+			select {
+			case task := <-got:
+				if task == nil {
+					t.Fatalf("round %d: a poller timed out; the A wake-up was lost", round)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("round %d: the A task was stranded until PollRecheck", round)
+			}
+		}
+	}
+}
