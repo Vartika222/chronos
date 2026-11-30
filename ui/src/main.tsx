@@ -1,5 +1,6 @@
 import '@fontsource-variable/source-serif-4/opsz.css'
 import '@fontsource-variable/bodoni-moda/opsz.css'
+import '@fontsource/pirata-one/latin-400.css'
 import './styles.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'

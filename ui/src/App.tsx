@@ -26,7 +26,7 @@ export function App() {
           <a href="#/executions" aria-current={route.page === 'list' || route.page === 'execution' ? 'page' : undefined}>Executions</a>
           <a href="#/workers" aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</a>
         </div>
-        <a className="wordmark" href="#/">Chronos</a>
+        {route.page === 'front' ? <span /> : <a className="wordmark" href="#/">Chronos</a>}
         <div className="masthead-meta">
           {apiKey.get() && (
             <button type="button" className="link" onClick={() => { apiKey.set(''); setNeedKey(true) }}>
