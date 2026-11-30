@@ -96,14 +96,25 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 const LIVE_MS = 2000
 export const isTerminal = (s?: string) => !!s && s !== 'RUNNING'
 
-export function useExecutions(status: string, workflow: string) {
+export function useExecutions(status: string, workflow: string, limit?: number) {
   const q = new URLSearchParams()
   if (status) q.set('status', status)
   if (workflow) q.set('workflow', workflow)
+  if (limit) q.set('limit', String(limit))
   return useQuery({
-    queryKey: ['executions', status, workflow],
+    queryKey: ['executions', status, workflow, limit],
     queryFn: () => api<ExecutionSummary[]>(`/v1/executions?${q}`),
     refetchInterval: LIVE_MS,
+  })
+}
+
+/** Executions per status; with since (ISO time), only those created since then. */
+export function useCounts(since?: string) {
+  return useQuery({
+    queryKey: ['counts', since],
+    queryFn: () => api<Record<string, number>>(`/v1/executions/counts${since ? `?${new URLSearchParams({ since })}` : ''}`),
+    refetchInterval: LIVE_MS,
+    placeholderData: (prev) => prev,
   })
 }
 

@@ -17,7 +17,7 @@ test('a 401 asks for the API key, stores it, and sends it as a bearer token', as
       : new Response('{"error":"unauthorized"}', { status: 401 })
   })
   vi.stubGlobal('fetch', fetch)
-  location.hash = '#/'
+  location.hash = '#/executions'
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <App />

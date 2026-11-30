@@ -135,3 +135,17 @@ func (e *Engine) Attempts(ctx context.Context, id string) ([]Attempt, error) {
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Attempt])
 }
+
+// CountExecutions returns how many executions are in each status, counting only those created at or after since
+// (the zero time counts all).
+func (e *Engine) CountExecutions(ctx context.Context, since time.Time) (map[string]int, error) {
+	rows, err := e.pool.Query(ctx, `SELECT status, count(*) FROM workflow_execution WHERE created_at >= $1 GROUP BY status`, since)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	var status string
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&status, &n}, func() error { counts[status] = n; return nil })
+	return counts, err
+}

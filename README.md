@@ -37,6 +37,7 @@ npm --prefix ui ci && npm --prefix ui run build
 go run ./cmd/chronos-server
 ```
 
+- **Front page:** the last day as a broadsheet edition: a headline led by failures, the day's numbers as a sentence, latest failures, what is running now, live workers, and counts per status for the last 24 hours and all time.
 - **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
 - **Execution detail:** the workflow DAG with each step's live status, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
@@ -50,7 +51,7 @@ npm --prefix ui run dev     # http://localhost:5173/ui/
 npm --prefix ui test        # Vitest component tests
 ```
 
-The console reads `GET /v1/executions?status=&workflow=&limit=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+The console reads `GET /v1/executions?status=&workflow=&limit=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
 
 ## Test
 

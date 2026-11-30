@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -102,6 +103,17 @@ func TestListExecutionsAndAttempts(t *testing.T) {
 	}
 	get("/v1/executions?limit=0", 400, nil)
 	get("/v1/executions?limit=x", 400, nil)
+
+	var counts, recent map[string]int
+	get("/v1/executions/counts", 200, &counts)
+	if counts["COMPLETED"] != 1 || counts["RUNNING"] != 2 || len(counts) != 2 {
+		t.Errorf("counts = %v, want COMPLETED:1 RUNNING:2", counts)
+	}
+	get("/v1/executions/counts?since="+url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339)), 200, &recent)
+	if len(recent) != 0 {
+		t.Errorf("counts since the future = %v, want {}", recent)
+	}
+	get("/v1/executions/counts?since=yesterday", 400, nil)
 
 	var att []engine.Attempt
 	get("/v1/executions/"+a1+"/attempts", 200, &att)

@@ -35,6 +35,7 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("GET /v1/workflows/{name}/versions/{v}", s.getWorkflow)
 	v1.HandleFunc("POST /v1/workflows/{name}/executions", s.startExecution)
 	v1.HandleFunc("GET /v1/executions", s.listExecutions)
+	v1.HandleFunc("GET /v1/executions/counts", s.countExecutions)
 	v1.HandleFunc("GET /v1/executions/{id}", s.getExecution)
 	v1.HandleFunc("GET /v1/executions/{id}/attempts", s.attempts)
 	v1.HandleFunc("GET /v1/executions/{id}/history", s.history)
@@ -123,6 +124,21 @@ func (s *server) listExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	xs, err := s.e.ListExecutions(r.Context(), q.Get("status"), q.Get("workflow"), limit)
 	s.reply(w, r, xs, err)
+}
+
+// countExecutions serves {"STATUS": n, ...}; ?since=<RFC 3339 time> counts only executions created since then.
+func (s *server) countExecutions(w http.ResponseWriter, r *http.Request) {
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			s.reply(w, r, nil, fmt.Errorf("%w: since must be an RFC 3339 time", engine.ErrInvalid))
+			return
+		}
+		since = t
+	}
+	counts, err := s.e.CountExecutions(r.Context(), since)
+	s.reply(w, r, counts, err)
 }
 
 func (s *server) attempts(w http.ResponseWriter, r *http.Request) {

@@ -17,7 +17,7 @@ export function ExecutionDetail({ id }: { id: string }) {
       <>
         <Banner title="Not found" />
         <p className="note">
-          No execution has id <code>{id}</code>. <a className="link" href="#/">Back to executions</a>
+          No execution has id <code>{id}</code>. <a className="link" href="#/executions">Back to executions</a>
         </p>
       </>
     )

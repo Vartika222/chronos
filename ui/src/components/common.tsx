@@ -12,9 +12,9 @@ export function StatusMark({ status, stamp }: { status: string; stamp?: boolean 
 }
 
 /** The ink display banner that opens every page. */
-export function Banner({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+export function Banner({ title, sub, lead, children }: { title: ReactNode; sub?: ReactNode; lead?: boolean; children?: ReactNode }) {
   return (
-    <header className="banner">
+    <header className={lead ? 'banner banner-lead' : 'banner'}>
       <div className="banner-title">
         <h1>{title}</h1>
         {sub && <div className="banner-sub">{sub}</div>}

@@ -4,6 +4,7 @@ import { apiKey, UNAUTHORIZED } from './api'
 import { Banner } from './components/common'
 import { ExecutionDetail } from './pages/ExecutionDetail'
 import { ExecutionList } from './pages/ExecutionList'
+import { FrontPage } from './pages/FrontPage'
 import { Workers } from './pages/Workers'
 import { useRoute } from './route'
 
@@ -20,7 +21,8 @@ export function App() {
     <div className="page">
       <nav className="masthead" aria-label="Main">
         <div className="masthead-links">
-          <a href="#/" aria-current={route.page !== 'workers' ? 'page' : undefined}>Executions</a>
+          <a href="#/" aria-current={route.page === 'front' ? 'page' : undefined}>Front page</a>
+          <a href="#/executions" aria-current={route.page === 'list' || route.page === 'execution' ? 'page' : undefined}>Executions</a>
           <a href="#/workers" aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</a>
         </div>
         <a className="wordmark" href="#/">Chronos</a>
@@ -39,6 +41,8 @@ export function App() {
           <ExecutionDetail id={route.id} />
         ) : route.page === 'workers' ? (
           <Workers />
+        ) : route.page === 'front' ? (
+          <FrontPage />
         ) : (
           <ExecutionList status={route.status} workflow={route.workflow} />
         )}
