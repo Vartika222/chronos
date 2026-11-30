@@ -87,3 +87,51 @@ func (e *Engine) Workers(ctx context.Context) ([]Worker, error) {
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Worker])
 }
+
+// ExecutionSummary is one row of the execution list (no input, output or steps).
+type ExecutionSummary struct {
+	ID        string    `json:"id"`
+	Workflow  string    `json:"workflow"`
+	Version   int       `json:"version"`
+	Status    string    `json:"status"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ListExecutions returns the newest executions first. Empty status or workflow means any.
+// shortcut: no cursor pagination, only a limit; add a created_at cursor when lists outgrow one page.
+func (e *Engine) ListExecutions(ctx context.Context, status, workflow string, limit int) ([]ExecutionSummary, error) {
+	rows, err := e.pool.Query(ctx, `
+		SELECT id, def_name, def_version, status, coalesce(error, ''), created_at, updated_at
+		FROM workflow_execution
+		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR def_name = $2)
+		ORDER BY created_at DESC, id LIMIT $3`, status, workflow, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ExecutionSummary])
+}
+
+// Attempt is one try at one step, as recorded when a worker claimed it.
+type Attempt struct {
+	StepID    string     `json:"step_id"`
+	AttemptNo int        `json:"attempt"`
+	WorkerID  string     `json:"worker_id"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at"`
+	Result    string     `json:"result,omitempty"` // empty while running; COMPLETED | FAILED | LEASE_EXPIRED | CANCELLED
+	Error     string     `json:"error,omitempty"`
+}
+
+// Attempts returns every attempt of every step of an execution, oldest first.
+func (e *Engine) Attempts(ctx context.Context, id string) ([]Attempt, error) {
+	rows, err := e.pool.Query(ctx, `
+		SELECT s.step_id, a.attempt_no, a.worker_id, a.started_at, a.ended_at, coalesce(a.result, ''), coalesce(a.error, '')
+		FROM attempt a JOIN task t ON t.id = a.task_id JOIN step_execution s ON s.id = t.step_execution_id
+		WHERE t.execution_id = $1 ORDER BY a.started_at, a.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Attempt])
+}

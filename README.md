@@ -28,6 +28,30 @@ curl localhost:8080/v1/executions/<id>/history
 
 Optional `CHRONOS_API_KEY` makes every `/v1` call require `Authorization: Bearer <key>`.
 
+## UI
+
+`chronos-server` serves a web console at [localhost:8080/ui/](http://localhost:8080/ui/) (`/` redirects there). It is embedded with `go:embed`, so build it before building the server:
+
+```bash
+npm --prefix ui ci && npm --prefix ui run build
+go run ./cmd/chronos-server
+```
+
+- **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
+- **Execution detail:** the workflow DAG with each step's live status, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
+- **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
+
+If the server has `CHRONOS_API_KEY`, the console asks for it on the first 401 and keeps it in the browser's `localStorage`.
+
+For UI work, run the server on :8080 and the Vite dev server, which proxies `/v1` to it:
+
+```bash
+npm --prefix ui run dev     # http://localhost:5173/ui/
+npm --prefix ui test        # Vitest component tests
+```
+
+The console reads `GET /v1/executions?status=&workflow=&limit=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+
 ## Test
 
 With Docker running, tests start their own Postgres 17 (Testcontainers) and give each test a fresh database:
@@ -63,6 +87,7 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `spec` | Workflow definition types, validation, backoff |
 | `db/migrations` | goose SQL migrations, applied on startup under an advisory lock |
 | `sdk/go/chronos` | Go client and worker SDK |
+| `ui` | Web console (React, TanStack Query, React Flow), embedded into `chronos-server` |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
