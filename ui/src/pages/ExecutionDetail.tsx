@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ApiError, isTerminal, useCancel, useExecution } from '../api'
 import { AttemptTimeline } from '../components/AttemptTimeline'
-import { Banner, ErrorNote, Json, Section, StatusMark } from '../components/common'
+import { Banner, ErrorNote, Json, Plate, Section, StatusMark } from '../components/common'
+import { STREET } from '../components/plates'
 import { DagView } from '../components/DagView'
 import { HistoryLog } from '../components/HistoryLog'
 import { statusInfo } from '../status'
@@ -16,9 +17,12 @@ export function ExecutionDetail({ id }: { id: string }) {
     return (
       <>
         <Banner title="Not found" />
-        <p className="note">
-          No execution has id <code>{id}</code>. <a className="link" href="#/executions">Back to executions</a>
-        </p>
+        <div className="plate-row">
+          <p className="note">
+            No execution has id <code>{id}</code>. <a className="link" href="#/executions">Back to executions</a>
+          </p>
+          <Plate {...STREET} />
+        </div>
       </>
     )
   if (!x)

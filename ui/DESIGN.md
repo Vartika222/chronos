@@ -2,6 +2,7 @@
 - Fonts: Editorial New → Source Serif 4 (weight 360, the visual weight of Editorial New 300); Canopee/Domaine → Bodoni Moda 800-850; IDs, times and JSON in the system monospace. All self-hosted via @fontsource.
 - Display banners top out at 96px and -0.04em tracking: this is an operator screen, not a poster.
 - Contrast: Charcoal #69645f is 4.4:1 on Parchment, so small secondary text uses #4f4a45; ember text on Parchment uses #a3340e; ember text on Ink uses #ee8a63. #c03f13 stays for fills with white text.
+- Imagery: public-domain 19th-century engravings (ui/src/assets, captions in ui/src/components/plates.ts), printed onto the page with a multiply blend so their paper becomes Parchment. The scans are 500 px wide, so keep plates at 260 px or less.
 - Status is the one place colour carries meaning: ink = normal, ember = failure or warning, charcoal = inactive, always paired with a shape (solid, ring, pulse, dashed, dotted, slash). See ui/src/status.ts.
 -->
 

@@ -1,5 +1,6 @@
 import { useCounts, useExecutions, useWorkers } from '../api'
-import { Banner, ErrorNote, StatusMark, shortId } from '../components/common'
+import { Banner, ErrorNote, Plate, StatusMark, shortId } from '../components/common'
+import { PRESS } from '../components/plates'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
 import { ago, duration, useNow } from '../time'
@@ -53,7 +54,10 @@ export function FrontPage() {
     <>
       <Banner lead title={day.data && all.data ? headline(day.data, runningNow) : 'Chronos'} sub={<span>Edition of {dateline} · updated live</span>} />
       {(day.error || all.error) && <ErrorNote error={day.error ?? all.error} what="execution counts" />}
-      {day.data && all.data && workers.data && <p className="lede">{lede(day.data, runningNow, live.length)}</p>}
+      <div className="lede-row">
+        <p className="lede">{day.data && all.data && workers.data ? lede(day.data, runningNow, live.length) : '\u00a0'}</p>
+        <Plate {...PRESS} />
+      </div>
 
       <div className="front-grid">
         <section className="front-col front-lead" aria-labelledby="h-failures">

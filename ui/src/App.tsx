@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { apiKey, UNAUTHORIZED } from './api'
-import { Banner } from './components/common'
+import { Banner, Plate } from './components/common'
+import { STREET } from './components/plates'
 import { ExecutionDetail } from './pages/ExecutionDetail'
 import { ExecutionList } from './pages/ExecutionList'
 import { FrontPage } from './pages/FrontPage'
@@ -59,6 +60,7 @@ export function KeyPrompt({ onDone }: { onDone: () => void }) {
   return (
     <>
       <Banner title="API key" />
+      <div className="plate-row">
       <form
         className="key-form"
         onSubmit={(e) => {
@@ -78,6 +80,8 @@ export function KeyPrompt({ onDone }: { onDone: () => void }) {
         </label>
         <button className="btn btn-primary" type="submit">Save and continue</button>
       </form>
+      <Plate {...STREET} />
+      </div>
     </>
   )
 }
