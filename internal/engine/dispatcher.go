@@ -52,8 +52,8 @@ func (e *Engine) Poll(ctx context.Context, workerID string, queues []string, wai
 	key := strings.Join(queues, ",")
 	if last, ok := e.seen.Load(workerID); !ok || last.(seenWorker).queues != key || time.Since(last.(seenWorker).at) > registryThrottle {
 		if _, err := e.pool.Exec(ctx, `
-			INSERT INTO worker (id, queues) VALUES ($1, $2)
-			ON CONFLICT (id) DO UPDATE SET queues = $2, last_heartbeat = now(), status = 'ACTIVE'`, workerID, queues); err != nil {
+			INSERT INTO worker (id, queues, last_heartbeat) VALUES ($1, $2, coalesce($3::timestamptz, now()))
+			ON CONFLICT (id) DO UPDATE SET queues = $2, last_heartbeat = excluded.last_heartbeat, status = 'ACTIVE'`, workerID, queues, e.now()); err != nil {
 			return nil, err
 		}
 		e.seen.Store(workerID, seenWorker{at: time.Now(), queues: key})
@@ -98,24 +98,25 @@ func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*
 	var version int
 	err := e.pool.QueryRow(ctx, `
 		WITH c AS (
-			UPDATE task SET status = 'LEASED', lease_owner = $1, lease_expires_at = now() + make_interval(secs => $3),
+			UPDATE task SET status = 'LEASED', lease_owner = $1, lease_expires_at = coalesce($4::timestamptz, now()) + make_interval(secs => $3),
+				attempt_deadline = CASE WHEN timeout_ms > 0 THEN coalesce($4::timestamptz, now()) + timeout_ms * interval '1 millisecond' END,
 				fencing_token = fencing_token + 1, attempts = attempts + 1
 			WHERE id = (
 				SELECT id FROM task
-				WHERE status = 'READY' AND queue = ANY($2) AND available_at <= now()
+				WHERE status = 'READY' AND queue = ANY($2) AND available_at <= coalesce($4::timestamptz, now())
 				ORDER BY priority DESC, available_at
 				FOR UPDATE SKIP LOCKED LIMIT 1)
 			RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at),
 		a AS (
-			INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token)
-			SELECT id, attempts, $1, fencing_token FROM c)
+			INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token, started_at)
+			SELECT id, attempts, $1, fencing_token, coalesce($4::timestamptz, now()) FROM c)
 		SELECT c.id, c.execution_id, c.queue, c.fencing_token, c.attempts, c.lease_expires_at,
 		       x.def_name, x.def_version, x.input, s.step_id,
 		       -- outputs of completed steps; they never change once written, so reading them here is safe
 		       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
 		                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}')
 		FROM c JOIN step_execution s ON s.id = c.step_execution_id JOIN workflow_execution x ON x.id = c.execution_id`,
-		workerID, queues, e.LeaseTTL.Seconds()).
+		workerID, queues, e.LeaseTTL.Seconds(), e.now()).
 		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -137,11 +138,11 @@ func (e *Engine) Heartbeat(ctx context.Context, taskID, token int64) (time.Time,
 	var exp time.Time
 	err := e.pool.QueryRow(ctx, `
 		WITH t AS (
-			UPDATE task SET lease_expires_at = now() + make_interval(secs => $3)
+			UPDATE task SET lease_expires_at = coalesce($4::timestamptz, now()) + make_interval(secs => $3)
 			WHERE id = $1 AND fencing_token = $2 AND status = 'LEASED'
 			RETURNING lease_expires_at, lease_owner),
-		w AS (UPDATE worker SET last_heartbeat = now() WHERE id = (SELECT lease_owner FROM t))
-		SELECT lease_expires_at FROM t`, taskID, token, e.LeaseTTL.Seconds()).Scan(&exp)
+		w AS (UPDATE worker SET last_heartbeat = coalesce($4::timestamptz, now()) WHERE id = (SELECT lease_owner FROM t))
+		SELECT lease_expires_at FROM t`, taskID, token, e.LeaseTTL.Seconds(), e.now()).Scan(&exp)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return exp, ErrStaleToken
 	}

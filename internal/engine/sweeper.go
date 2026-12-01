@@ -3,14 +3,20 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// SweepOnce reclaims expired leases: each becomes a failed attempt (LEASE_EXPIRED) and is retried
-// or failed per its retry policy. Safe to run on every server at once.
+// SweepOnce reclaims leased tasks whose lease expired (LEASE_EXPIRED: the worker stopped
+// heartbeating) or whose attempt ran past the step's timeout (TIMED_OUT). Each becomes a failed
+// attempt that is retried or failed per the step's retry policy. Safe to run on every server at once.
 func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
-	rows, err := e.pool.Query(ctx, `SELECT id FROM task WHERE status = 'LEASED' AND lease_expires_at < now() ORDER BY lease_expires_at LIMIT 100`)
+	rows, err := e.pool.Query(ctx, `
+		SELECT id FROM task WHERE status = 'LEASED' AND lease_expires_at < coalesce($1::timestamptz, now())
+		UNION
+		SELECT id FROM task WHERE status = 'LEASED' AND attempt_deadline < coalesce($1::timestamptz, now())
+		LIMIT 100`, e.now())
 	if err != nil {
 		return 0, err
 	}
@@ -22,11 +28,17 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 	for _, id := range ids {
 		reclaimed := false
 		err := e.transition(ctx, e.anyTask(id), func(tx pgx.Tx, x *execution, t *taskRow) error {
-			if t.status != "LEASED" || !t.expired {
-				return nil // a heartbeat, a report or another sweeper got here first
+			switch {
+			case t.status != "LEASED":
+				return nil // a report or another sweeper got here first
+			case t.timedOut:
+				reclaimed = true
+				return e.failAttempt(ctx, tx, x, t, "TIMED_OUT", fmt.Sprintf("step timed out after %d ms", t.step.TimeoutMS), false)
+			case t.expired:
+				reclaimed = true
+				return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false)
 			}
-			reclaimed = true
-			return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false)
+			return nil // a heartbeat got here first
 		})
 		if errors.Is(err, ErrConflict) {
 			continue // the execution ended (e.g. cancelled) after we listed this task

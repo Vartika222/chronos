@@ -20,6 +20,11 @@ func TestValidate(t *testing.T) {
 		{"duplicate", []Step{step("a"), step("a")}, "duplicate"},
 		{"no queue", []Step{{ID: "a"}}, "queue"},
 		{"bad queue", []Step{{ID: "a", Queue: strings.Repeat("q", 129)}}, "queue"},
+		{"timer ok", []Step{{ID: "a", Type: Timer, DurationMS: 1000}}, ""},
+		{"timer without duration", []Step{{ID: "a", Type: Timer}}, "duration_ms"},
+		{"signal ok", []Step{{ID: "a", Type: SignalWait, Signal: "approval"}}, ""},
+		{"signal without name", []Step{{ID: "a", Type: SignalWait}}, "signal"},
+		{"unknown type", []Step{{ID: "a", Type: "choice", Queue: "q"}}, "unsupported"},
 		{"priority overflow", []Step{{ID: "a", Queue: "q", Priority: 1 << 31}}, "priority"},
 		{"empty", nil, "no steps"},
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"chronos/spec"
 
@@ -46,6 +47,7 @@ type StartRequest struct {
 	Version        int // 0 = latest
 	Input          json.RawMessage
 	IdempotencyKey string
+	Timeout        time.Duration // > 0: the execution ends as TIMED_OUT if still running after this
 }
 
 // StartExecution creates an execution and schedules its root steps in one transaction.
@@ -66,7 +68,14 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 		}
 		input = r.Input
 	}
-	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s", r.Workflow, r.Version, r.Input))
+	if r.Timeout < 0 {
+		return "", fmt.Errorf("%w: timeout must not be negative", ErrInvalid)
+	}
+	req := fmt.Appendf(nil, "%s\x00%d\x00%s", r.Workflow, r.Version, r.Input)
+	if r.Timeout > 0 {
+		req = fmt.Appendf(req, "\x00%d", r.Timeout) // only when set, so hashes of earlier requests still match
+	}
+	h := sha256.Sum256(req)
 	reqHash := hex.EncodeToString(h[:])
 
 	if r.IdempotencyKey != "" {
@@ -86,9 +95,9 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	}
 
 	var id string
-	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input, r.Timeout), func(tx pgx.Tx, x *execution, _ *taskRow) error {
 		id = x.id
-		if err := appendEvent(ctx, tx, id, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version}); err != nil {
+		if err := appendEvent(ctx, tx, x, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version}); err != nil {
 			return err
 		}
 		if r.IdempotencyKey == "" {
@@ -102,54 +111,86 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	return id, err
 }
 
-// advance schedules every pending step whose dependencies have all completed,
-// and completes the workflow once every step has.
+// advance starts every pending step whose dependencies have all completed, and completes the
+// workflow once every step has. Starting a step depends on its type: an activity becomes a READY
+// task, a timer becomes a STEP timer row, and a signal-wait step waits, taking a buffered signal
+// at once if one is there (which completes it, so advance goes round again for its dependents).
 func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
-	rows, err := tx.Query(ctx, `SELECT step_id, status FROM step_execution WHERE execution_id = $1`, x.id)
-	if err != nil {
-		return err
-	}
-	status := map[string]string{}
-	var stepID, st string
-	if _, err := pgx.ForEachRow(rows, []any{&stepID, &st}, func() error { status[stepID] = st; return nil }); err != nil {
-		return err
-	}
-
-	done := 0
-	b := &pgx.Batch{} // all scheduling writes go in one round trip
-	for _, s := range x.wf.Steps {
-		if status[s.ID] == "COMPLETED" {
-			done++
-			continue
-		}
-		if status[s.ID] != "PENDING" {
-			continue
-		}
-		ready := true
-		for _, d := range s.DependsOn {
-			ready = ready && status[d] == "COMPLETED"
-		}
-		if !ready {
-			continue
-		}
-		b.Queue(`
-			WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
-			INSERT INTO task (step_execution_id, execution_id, queue, priority, status, available_at)
-			SELECT id, $1, $3, $4, 'READY', clock_timestamp() FROM s`, // statement time, not transaction start: closer to when it becomes claimable
-			x.id, s.ID, s.Queue, s.Priority)
-		b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue})
-		if x.ready == nil {
-			x.ready = map[string]int{}
-		}
-		x.ready[s.Queue]++
-	}
-	if b.Len() > 0 {
-		if err := tx.SendBatch(ctx, b).Close(); err != nil {
+	for {
+		rows, err := tx.Query(ctx, `SELECT step_id, status FROM step_execution WHERE execution_id = $1`, x.id)
+		if err != nil {
 			return err
 		}
-	}
-	if done < len(x.wf.Steps) {
-		return nil
+		status := map[string]string{}
+		var stepID, st string
+		if _, err := pgx.ForEachRow(rows, []any{&stepID, &st}, func() error { status[stepID] = st; return nil }); err != nil {
+			return err
+		}
+
+		done := 0
+		var signalWaits []*spec.Step
+		b := &pgx.Batch{} // all scheduling writes go in one round trip
+		for i := range x.wf.Steps {
+			s := &x.wf.Steps[i]
+			if status[s.ID] == "COMPLETED" {
+				done++
+				continue
+			}
+			if status[s.ID] != "PENDING" {
+				continue
+			}
+			ready := true
+			for _, d := range s.DependsOn {
+				ready = ready && status[d] == "COMPLETED"
+			}
+			if !ready {
+				continue
+			}
+			switch s.Kind() {
+			case spec.Activity:
+				b.Queue(`
+					WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
+					INSERT INTO task (step_execution_id, execution_id, queue, priority, timeout_ms, status, available_at)
+					SELECT id, $1, $3, $4, $5, 'READY', coalesce($6::timestamptz, clock_timestamp()) FROM s`, // statement time, not transaction start: closer to when it becomes claimable
+					x.id, s.ID, s.Queue, s.Priority, s.TimeoutMS, x.now)
+				b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue}, x.now)
+				if x.ready == nil {
+					x.ready = map[string]int{}
+				}
+				x.ready[s.Queue]++
+			case spec.Timer:
+				b.Queue(`
+					WITH s AS (UPDATE step_execution SET status = 'WAITING' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
+					INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
+					SELECT $1, id, 'STEP', coalesce($3::timestamptz, now()) + make_interval(secs => $4::float8) FROM s`,
+					x.id, s.ID, x.now, float64(s.DurationMS)/1000)
+				b.Queue(appendEventSQL, x.id, "STEP_WAITING", map[string]any{"step_id": s.ID, "timer_ms": s.DurationMS}, x.now)
+			case spec.SignalWait:
+				b.Queue(`UPDATE step_execution SET status = 'WAITING' WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID)
+				b.Queue(appendEventSQL, x.id, "STEP_WAITING", map[string]any{"step_id": s.ID, "signal": s.Signal}, x.now)
+				signalWaits = append(signalWaits, s)
+			}
+		}
+		if b.Len() > 0 {
+			if err := tx.SendBatch(ctx, b).Close(); err != nil {
+				return err
+			}
+		}
+		progressed := false
+		for _, s := range signalWaits {
+			ok, err := e.deliverSignal(ctx, tx, x, s)
+			if err != nil {
+				return err
+			}
+			progressed = progressed || ok
+		}
+		if progressed {
+			continue // a buffered signal completed a step; its dependents may be ready now
+		}
+		if done < len(x.wf.Steps) {
+			return nil
+		}
+		break
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE workflow_execution SET status = 'COMPLETED',
@@ -157,7 +198,19 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		WHERE id = $1`, x.id); err != nil {
 		return err
 	}
-	return appendEvent(ctx, tx, x.id, "WORKFLOW_COMPLETED", nil)
+	if _, err := tx.Exec(ctx, `UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id); err != nil {
+		return err // the deadline timer, if any
+	}
+	x.status = "COMPLETED"
+	return appendEvent(ctx, tx, x, "WORKFLOW_COMPLETED", nil)
+}
+
+// completeWaitingStep completes a timer or signal-wait step with output.
+func completeWaitingStep(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, stepID string, output any, by string) error {
+	if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'COMPLETED', output = $2 WHERE id = $1 AND status = 'WAITING'`, stepExecID, output); err != nil {
+		return err
+	}
+	return appendEvent(ctx, tx, x, "STEP_COMPLETED", map[string]any{"step_id": stepID, "by": by})
 }
 
 // CompleteTask records a successful attempt. It fails with ErrStaleToken if the caller no longer holds the lease.
@@ -173,9 +226,9 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 		// One round trip for the four writes; still inside the transaction, so still all-or-nothing.
 		b := &pgx.Batch{}
 		b.Queue(`UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, t.id)
-		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "")
+		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "", x.now)
 		b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`, t.stepExecID, out, t.attempts)
-		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker})
+		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker}, x.now)
 		return tx.SendBatch(ctx, b).Close()
 	})
 }
@@ -194,33 +247,32 @@ func (e *Engine) Cancel(ctx context.Context, execID string) error {
 	})
 }
 
-const endAttemptSQL = `UPDATE attempt SET ended_at = now(), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`
+// endAttemptSQL takes (task id, attempt no, result, error, now).
+const endAttemptSQL = `UPDATE attempt SET ended_at = coalesce($5::timestamptz, now()), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`
 
-func endAttempt(ctx context.Context, tx pgx.Tx, t *taskRow, result, msg string) error {
-	_, err := tx.Exec(ctx, endAttemptSQL, t.id, t.attempts, result, msg)
+func endAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *taskRow, result, msg string) error {
+	_, err := tx.Exec(ctx, endAttemptSQL, t.id, t.attempts, result, msg, x.now)
 	return err
 }
 
-// failAttempt ends the current attempt (FAILED or LEASE_EXPIRED) and either requeues the task
-// after a backoff or fails the step and the workflow.
+// failAttempt ends the current attempt (FAILED, LEASE_EXPIRED or TIMED_OUT) and either requeues
+// the task after a backoff or fails the step and the workflow.
 func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *taskRow, result, msg string, nonRetryable bool) error {
-	if err := endAttempt(ctx, tx, t, result, msg); err != nil {
+	if err := endAttempt(ctx, tx, x, t, result, msg); err != nil {
 		return err
 	}
 	policy := t.step.RetryPolicy()
 	evt := map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker, "error": msg}
-	evtType := "ATTEMPT_FAILED"
-	if result == "LEASE_EXPIRED" {
-		evtType = "LEASE_EXPIRED"
-	}
+	evtType := map[string]string{"FAILED": "ATTEMPT_FAILED", "LEASE_EXPIRED": "LEASE_EXPIRED", "TIMED_OUT": "ATTEMPT_TIMED_OUT"}[result]
 
 	if !nonRetryable && t.attempts < policy.MaxAttempts {
 		delay := policy.Backoff(t.attempts)
 		evt["retry_in_ms"] = delay.Milliseconds()
 		if _, err := tx.Exec(ctx, `
 			UPDATE task SET status = 'READY', lease_owner = NULL, lease_expires_at = NULL,
-				fencing_token = fencing_token + 1, available_at = now() + make_interval(secs => $2)
-			WHERE id = $1`, t.id, delay.Seconds()); err != nil {
+				fencing_token = fencing_token + 1, attempt_deadline = NULL,
+				available_at = coalesce($3::timestamptz, now()) + make_interval(secs => $2)
+			WHERE id = $1`, t.id, delay.Seconds(), x.now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE step_execution SET attempt = $2, error = $3 WHERE id = $1`, t.stepExecID, t.attempts, msg); err != nil {
@@ -229,7 +281,7 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 		if delay == 0 {
 			x.ready = map[string]int{t.step.Queue: 1} // a delayed retry is found by PollRecheck instead
 		}
-		return appendEvent(ctx, tx, x.id, evtType, evt)
+		return appendEvent(ctx, tx, x, evtType, evt)
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1 WHERE id = $1`, t.id); err != nil {
@@ -238,36 +290,31 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 	if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'FAILED', attempt = $2, error = $3 WHERE id = $1`, t.stepExecID, t.attempts, msg); err != nil {
 		return err
 	}
-	if err := appendEvent(ctx, tx, x.id, evtType, evt); err != nil {
+	if err := appendEvent(ctx, tx, x, evtType, evt); err != nil {
 		return err
 	}
-	if err := appendEvent(ctx, tx, x.id, "STEP_FAILED", map[string]any{"step_id": t.stepID, "attempts": t.attempts}); err != nil {
+	if err := appendEvent(ctx, tx, x, "STEP_FAILED", map[string]any{"step_id": t.stepID, "attempts": t.attempts}); err != nil {
 		return err
 	}
 	return endWorkflow(ctx, tx, x, "FAILED", fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))
 }
 
-// endWorkflow moves a running execution to a terminal status and revokes all its outstanding work.
+// endWorkflow moves a running execution to a terminal status (FAILED, CANCELLED, TIMED_OUT) and
+// revokes all its outstanding work: open attempts, live tasks, waiting steps and pending timers.
 func endWorkflow(ctx context.Context, tx pgx.Tx, x *execution, status, msg string) error {
-	stmts := []string{
-		`UPDATE workflow_execution SET status = $2, error = $3 WHERE id = $1`,
-		`UPDATE attempt a SET ended_at = now(), result = 'CANCELLED' FROM task t
-		 WHERE a.task_id = t.id AND t.execution_id = $1 AND a.ended_at IS NULL`,
-		`UPDATE task SET status = 'CANCELLED', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1
-		 WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`,
-		`UPDATE step_execution SET status = 'CANCELLED' WHERE execution_id = $1 AND status IN ('PENDING', 'SCHEDULED')`,
-	}
-	for i, q := range stmts {
-		args := []any{x.id}
-		if i == 0 {
-			args = append(args, status, msg)
-		}
-		if _, err := tx.Exec(ctx, q, args...); err != nil {
-			return err
-		}
+	b := &pgx.Batch{}
+	b.Queue(`UPDATE workflow_execution SET status = $2, error = $3 WHERE id = $1`, x.id, status, msg)
+	b.Queue(`UPDATE attempt a SET ended_at = coalesce($2::timestamptz, now()), result = 'CANCELLED' FROM task t
+	         WHERE a.task_id = t.id AND t.execution_id = $1 AND a.ended_at IS NULL`, x.id, x.now)
+	b.Queue(`UPDATE task SET status = 'CANCELLED', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1
+	         WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, x.id)
+	b.Queue(`UPDATE step_execution SET status = 'CANCELLED' WHERE execution_id = $1 AND status IN ('PENDING', 'SCHEDULED', 'WAITING')`, x.id)
+	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id)
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return err
 	}
 	x.status = status // so the transition knows not to advance
-	return appendEvent(ctx, tx, x.id, "WORKFLOW_"+status, map[string]any{"reason": msg})
+	return appendEvent(ctx, tx, x, "WORKFLOW_"+status, map[string]any{"reason": msg})
 }
 
 func isUniqueViolation(err error, constraint string) bool {

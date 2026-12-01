@@ -118,3 +118,42 @@ func TestAPIErrors(t *testing.T) {
 		t.Errorf("unknown workflow: %v", err)
 	}
 }
+
+func TestSignalAndTimeoutOverHTTP(t *testing.T) {
+	pool := testdb.New(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e := engine.New(pool, log)
+	srv := httptest.NewServer(api.Handler(e, log, ""))
+	defer srv.Close()
+	ctx := context.Background()
+	c := &chronos.Client{URL: srv.URL}
+	if _, err := c.RegisterWorkflow(ctx, spec.Workflow{Name: "gate", Steps: []spec.Step{
+		{ID: "gate", Type: spec.SignalWait, Signal: "open"},
+		{ID: "go", Queue: "q", DependsOn: []string{"gate"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.StartWith(ctx, "gate", nil, chronos.StartOptions{Timeout: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, err := e.GetExecution(ctx, id); err != nil || x.Deadline == nil {
+		t.Fatalf("timeout_ms not applied: %+v, %v", x, err)
+	}
+	for range 2 { // retried webhook
+		if err := c.Signal(ctx, id, "open", map[string]string{"by": "ana"}, "hook-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, err := c.GetExecution(ctx, id)
+	if err != nil || x.Steps[0].Status != "COMPLETED" {
+		t.Fatalf("gate not opened: %+v, %v", x, err)
+	}
+	var he *chronos.HTTPError
+	if err := c.Signal(ctx, id, "bad name!", nil, ""); !errors.As(err, &he) || he.Status != http.StatusBadRequest {
+		t.Fatalf("invalid signal name: %v, want 400", err)
+	}
+	if err := c.Signal(ctx, "00000000-0000-0000-0000-000000000000", "open", nil, ""); !errors.As(err, &he) || he.Status != http.StatusNotFound {
+		t.Fatalf("unknown execution: %v, want 404", err)
+	}
+}

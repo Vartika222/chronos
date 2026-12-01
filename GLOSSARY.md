@@ -2,4 +2,12 @@
 
 Domain terms used in code, docs and reviews. Add a term when a module is named after it.
 
-**Transition**: the only way to change an execution's state. One transaction that locks (execution row, then task row), checks the fencing token when a worker's lease is involved, rejects the change if the execution is no longer RUNNING, applies the change, advances the DAG, commits, and only then wakes idle pollers for newly ready tasks. Lives in `internal/engine/transition.go`; start, complete, fail, sweep and cancel are all transitions, and timers, signals and deadlines will be too.
+**Transition**: the only way to change an execution's state. One transaction that locks (execution row, then task row), checks the fencing token when a worker's lease is involved, rejects the change if the execution is no longer RUNNING, applies the change, advances the DAG, commits, and only then wakes idle pollers for newly ready tasks. Lives in `internal/engine/transition.go`; start, complete, fail, sweep, cancel, timer firing and signals are all transitions.
+
+**Timer**: a durable wait, stored as a row in `timer`. A timer step's wait has kind `STEP`, and a workflow deadline has kind `DEADLINE`. Any server fires a due timer in a Transition that re-checks it under the execution lock, so it fires once.
+
+**Signal**: an external event delivered to an execution by name (`POST /v1/executions/{id}/signals`). It is buffered until a `signal-wait` step with that name is waiting, then completes that step with the signal's payload as its output.
+
+**Deadline**: a workflow-level timeout set at start. When it passes, the execution ends as `TIMED_OUT`. A step's `timeout_ms` is different: it caps one attempt, and the attempt is retried.
+
+**Clock**: where "now" comes from: Postgres `now()` in production, or a fake clock in tests (ADR 0004).

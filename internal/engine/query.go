@@ -20,6 +20,7 @@ type Execution struct {
 	Input     json.RawMessage `json:"input"`
 	Output    json.RawMessage `json:"output"`
 	Error     string          `json:"error,omitempty"`
+	Deadline  *time.Time      `json:"deadline_at,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Steps     []StepState     `json:"steps"`
@@ -54,9 +55,9 @@ func (e *Engine) GetWorkflow(ctx context.Context, name string, version int) (*sp
 func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error) {
 	x := &Execution{ID: id}
 	err := e.pool.QueryRow(ctx, `
-		SELECT namespace, def_name, def_version, status, input, output, coalesce(error, ''), created_at, updated_at
+		SELECT namespace, def_name, def_version, status, input, output, coalesce(error, ''), deadline_at, created_at, updated_at
 		FROM workflow_execution WHERE id = $1`, id).
-		Scan(&x.Namespace, &x.Workflow, &x.Version, &x.Status, &x.Input, &x.Output, &x.Error, &x.CreatedAt, &x.UpdatedAt)
+		Scan(&x.Namespace, &x.Workflow, &x.Version, &x.Status, &x.Input, &x.Output, &x.Error, &x.Deadline, &x.CreatedAt, &x.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {

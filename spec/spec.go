@@ -15,14 +15,32 @@ type Workflow struct {
 	Steps []Step `json:"steps"`
 }
 
+// Step types.
+const (
+	Activity   = "activity"    // run by a worker on Queue (the default)
+	Timer      = "timer"       // wait DurationMS, durably
+	SignalWait = "signal-wait" // wait for an external signal named Signal; its payload becomes the step's output
+)
+
 type Step struct {
-	ID        string       `json:"id"`
-	Type      string       `json:"type,omitempty"`     // "activity" (default); timer, signal-wait, choice come later
-	Activity  string       `json:"activity,omitempty"` // handler name on the worker; defaults to ID
-	Queue     string       `json:"queue"`
-	DependsOn []string     `json:"depends_on,omitempty"`
-	Retry     *RetryPolicy `json:"retry,omitempty"`
-	Priority  int          `json:"priority,omitempty"` // higher is claimed first within a queue
+	ID         string       `json:"id"`
+	Type       string       `json:"type,omitempty"`     // Activity (default), Timer or SignalWait
+	Activity   string       `json:"activity,omitempty"` // activity: handler name on the worker; defaults to ID
+	Queue      string       `json:"queue,omitempty"`    // activity only
+	DependsOn  []string     `json:"depends_on,omitempty"`
+	Retry      *RetryPolicy `json:"retry,omitempty"`
+	Priority   int          `json:"priority,omitempty"`    // activity: higher is claimed first within a queue
+	TimeoutMS  int64        `json:"timeout_ms,omitempty"`  // activity: cap on one attempt; heartbeats don't extend it (0 = none)
+	DurationMS int64        `json:"duration_ms,omitempty"` // timer: how long to wait
+	Signal     string       `json:"signal,omitempty"`      // signal-wait: the signal name
+}
+
+// Kind is the step's type, with the default filled in.
+func (s *Step) Kind() string {
+	if s.Type == "" {
+		return Activity
+	}
+	return s.Type
 }
 
 type RetryPolicy struct {
@@ -53,11 +71,24 @@ func (w *Workflow) Validate() error {
 		if byID[s.ID] != nil {
 			return fmt.Errorf("duplicate step id %q", s.ID)
 		}
-		if s.Type != "" && s.Type != "activity" {
+		switch s.Kind() {
+		case Activity:
+			if !idRe.MatchString(s.Queue) {
+				return fmt.Errorf("step %q: queue is required and must match %s", s.ID, idRe)
+			}
+			if s.TimeoutMS < 0 {
+				return fmt.Errorf("step %q: timeout_ms must not be negative", s.ID)
+			}
+		case Timer:
+			if s.DurationMS <= 0 {
+				return fmt.Errorf("step %q: timer needs a positive duration_ms", s.ID)
+			}
+		case SignalWait:
+			if !idRe.MatchString(s.Signal) {
+				return fmt.Errorf("step %q: signal-wait needs a signal name matching %s", s.ID, idRe)
+			}
+		default:
 			return fmt.Errorf("step %q: unsupported type %q", s.ID, s.Type)
-		}
-		if !idRe.MatchString(s.Queue) {
-			return fmt.Errorf("step %q: queue is required and must match %s", s.ID, idRe)
 		}
 		if s.Priority < math.MinInt32 || s.Priority > math.MaxInt32 {
 			return fmt.Errorf("step %q: priority must fit in 32 bits", s.ID)
@@ -136,3 +167,6 @@ func (p RetryPolicy) Backoff(attempt int) time.Duration {
 	}
 	return time.Duration(d/2+rand.Float64()*d/2) * time.Millisecond
 }
+
+// ValidID reports whether s is a valid workflow, step, queue or signal name.
+func ValidID(s string) bool { return idRe.MatchString(s) }

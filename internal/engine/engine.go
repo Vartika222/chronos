@@ -1,7 +1,7 @@
 // Package engine holds Chronos's coordinator, dispatcher and lease sweeper.
 // All state lives in Postgres; an Engine can be killed at any time and any number can run at once.
 //
-// Lock order, to avoid deadlocks: workflow_execution row first, then task rows.
+// Lock order, to avoid deadlocks: workflow_execution row first, then task, timer or signal rows.
 // The dispatcher's claim locks only a task row and never takes an execution lock.
 package engine
 
@@ -37,6 +37,12 @@ type Engine struct {
 	LeaseTTL      time.Duration // lease granted per claim and per heartbeat
 	SweepInterval time.Duration // how often expired leases are reclaimed
 	PollRecheck   time.Duration // long-poll recheck when no NOTIFY arrives (catches backoffs coming due)
+	TimerInterval time.Duration // how often due timers are fired (timers fire within about this of their due time)
+
+	// Clock is the time every lease, backoff, timer and deadline is measured on. nil (the default)
+	// means Postgres now(), the one clock all servers share; tests set a fake one to jump time.
+	// Set it before Run or any other call.
+	Clock Clock
 
 	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
 	seen sync.Map // worker id -> seenWorker: last registry write from Poll
@@ -51,15 +57,28 @@ type Engine struct {
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 	return &Engine{
 		pool: pool, log: log,
-		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second,
+		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second, TimerInterval: 500 * time.Millisecond,
 		id: rand.Text(), pending: map[string]int{}, notify: make(chan struct{}, 1),
 	}
 }
 
-// Run listens for task notifications and sweeps expired leases until ctx is done.
+// Clock supplies "now". See Engine.Clock.
+type Clock interface{ Now() time.Time }
+
+// now is the time to pass to SQL as a timestamptz parameter: nil (NULL) means "use Postgres now()",
+// which every time-related statement does with coalesce($n::timestamptz, now()).
+func (e *Engine) now() any {
+	if e.Clock == nil {
+		return nil
+	}
+	return e.Clock.Now()
+}
+
+// Run listens for task notifications, fires due timers and sweeps expired leases until ctx is done.
 func (e *Engine) Run(ctx context.Context) {
 	go e.listen(ctx)
 	go e.notifier(ctx)
+	go e.timerLoop(ctx)
 	t := time.NewTicker(e.SweepInterval)
 	defer t.Stop()
 	for {
@@ -105,13 +124,15 @@ func (e *Engine) workflow(ctx context.Context, q queryer, name string, version i
 	return w, nil
 }
 
-// appendEvent writes the next history event. The execution's version column is the sequence
-// counter, so seq numbers are gapless and the UPDATE also serialises concurrent writers.
-func appendEvent(ctx context.Context, tx pgx.Tx, execID, typ string, data any) error {
-	_, err := tx.Exec(ctx, appendEventSQL, execID, typ, data)
+// appendEvent writes the next history event at the transition's time. The execution's version
+// column is the sequence counter, so seq numbers are gapless and the UPDATE also serialises writers.
+func appendEvent(ctx context.Context, tx pgx.Tx, x *execution, typ string, data any) error {
+	_, err := tx.Exec(ctx, appendEventSQL, x.id, typ, data, x.now)
 	return err
 }
 
+// appendEventSQL takes (execution id, type, data, now).
 const appendEventSQL = `
-	WITH v AS (UPDATE workflow_execution SET version = version + 1, updated_at = now() WHERE id = $1 RETURNING version)
-	INSERT INTO history_event (execution_id, seq, type, data) SELECT $1, version, $2, $3 FROM v`
+	WITH v AS (UPDATE workflow_execution SET version = version + 1, updated_at = coalesce($4::timestamptz, now())
+	           WHERE id = $1 RETURNING version)
+	INSERT INTO history_event (execution_id, seq, type, data, at) SELECT $1, version, $2, $3, coalesce($4::timestamptz, now()) FROM v`

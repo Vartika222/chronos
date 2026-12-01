@@ -12,8 +12,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 2 Core state machine | Done | DAG validation; gapless history; property tests over random DAGs and random worker behaviour ([property_test.go](internal/engine/property_test.go)) |
 | 3 Distributed dispatch | Done | `SKIP LOCKED` claims, per-queue long-poll wake-ups, priorities, Go SDK; ~1,000 tasks/s and p95 14 ms measured ([benchmarks](docs/benchmarks.md)) |
 | 4 Leases and fencing | Done | [chaos/kill_worker.sh](chaos/kill_worker.sh): SIGKILL a worker mid-run across two servers, invariants checked in SQL |
-| 5 Retries, timers, signals | Partly | Backoff with jitter and retryable vs permanent errors are done; timers, signals, deadlines, `Clock` are next |
-| 6–12 | Not started | |
+| 5 Retries, timers, signals | Done | A 24 h timer on a test clock survives a restart and fires once with two servers racing ([phase5_test.go](internal/engine/phase5_test.go)); signals (buffered, deduplicated), workflow deadlines and step timeouts (`TIMED_OUT`); [ADR 0004](docs/adr/0004-clock.md) |
+| 6–12 | Not started (web UI started early, on its own branch) | |
 
 ## Run it
 
@@ -24,6 +24,8 @@ ADDR=:8080 go run ./cmd/chronos-server          # run 2+ on different ports if y
 go run ./examples/order -worker w1              # start a few workers in separate terminals
 go run ./examples/order -start 20               # start 20 executions; kill -9 a worker and watch them finish
 curl localhost:8080/v1/executions/<id>/history
+curl -X POST localhost:8080/v1/executions/<id>/signals -H 'Idempotency-Key: hook-1' \
+  -d '{"name":"approved","payload":{"by":"ana"}}'   # completes a signal-wait step named "approved"
 ```
 
 Optional `CHRONOS_API_KEY` makes every `/v1` call require `Authorization: Bearer <key>`.
@@ -66,6 +68,16 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
+## Step types
+
+| Type | Spec | What it does |
+| --- | --- | --- |
+| `activity` (default) | `queue`, optional `timeout_ms`, `retry`, `priority` | Run by a worker. `timeout_ms` caps one attempt (heartbeats don't extend it); a timed-out attempt is retried like a lost one |
+| `timer` | `duration_ms` | Waits durably: a row in Postgres, fired by any server, exactly once |
+| `signal-wait` | `signal` | Waits for `POST /v1/executions/{id}/signals` with that name; the payload becomes the step's output. Signals that arrive early are buffered |
+
+Starting with `"timeout_ms"` in the body sets a workflow deadline: past it the execution ends as `TIMED_OUT` and its outstanding work is revoked.
+
 ## Guarantees
 
-At-least-once execution of each step. A worker that dies is detected within one lease (30 s) and its step reruns elsewhere. Side effects stay single because every attempt carries `idempotency_key = executionId:stepId`, identical across retries; pass it to the external service. A slow worker whose lease was reclaimed has a stale fencing token, so its late result is rejected (HTTP 409).
+At-least-once execution of each step. A worker that dies is detected within one lease (30 s) and its step reruns elsewhere. Side effects stay single because every attempt carries `idempotency_key = executionId:stepId`, identical across retries; pass it to the external service. A slow worker whose lease was reclaimed has a stale fencing token, so its late result is rejected (HTTP 409). Timers and deadlines fire within about 0.5 s of their due time and exactly once, however many servers run: each firing re-checks the timer under the execution lock.

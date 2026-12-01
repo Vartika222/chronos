@@ -85,15 +85,42 @@ func (c *Client) RegisterWorkflow(ctx context.Context, wf spec.Workflow) (int, e
 // Start begins an execution of the latest version of a workflow. A non-empty idempotencyKey
 // makes retries of the same call return the same execution.
 func (c *Client) Start(ctx context.Context, workflow string, input any, idempotencyKey string) (string, error) {
+	return c.StartWith(ctx, workflow, input, StartOptions{IdempotencyKey: idempotencyKey})
+}
+
+// StartOptions are the optional settings for StartWith.
+type StartOptions struct {
+	IdempotencyKey string        // repeating a start with the same key returns the same execution
+	Timeout        time.Duration // > 0: the execution ends as TIMED_OUT if still running after this
+}
+
+// StartWith starts an execution of the latest version of workflow.
+func (c *Client) StartWith(ctx context.Context, workflow string, input any, o StartOptions) (string, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
-	var h map[string]string
-	if idempotencyKey != "" {
-		h = map[string]string{"Idempotency-Key": idempotencyKey}
+	body := map[string]any{"input": input}
+	if o.Timeout > 0 {
+		body["timeout_ms"] = o.Timeout.Milliseconds()
 	}
-	_, err := c.do(ctx, "POST", "/v1/workflows/"+workflow+"/executions", h, map[string]any{"input": input}, &out)
+	_, err := c.do(ctx, "POST", "/v1/workflows/"+workflow+"/executions", idemHeader(o.IdempotencyKey), body, &out)
 	return out.ID, err
+}
+
+// Signal delivers a named signal to an execution: the first signal-wait step waiting for name
+// completes with payload as its output, or the signal is buffered until one waits. With an
+// idempotency key, a retried call is delivered once.
+func (c *Client) Signal(ctx context.Context, executionID, name string, payload any, idempotencyKey string) error {
+	_, err := c.do(ctx, "POST", "/v1/executions/"+executionID+"/signals", idemHeader(idempotencyKey),
+		map[string]any{"name": name, "payload": payload}, nil)
+	return err
+}
+
+func idemHeader(key string) map[string]string {
+	if key == "" {
+		return nil
+	}
+	return map[string]string{"Idempotency-Key": key}
 }
 
 // Execution is the server's view of one run.

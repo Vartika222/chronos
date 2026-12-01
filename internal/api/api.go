@@ -36,6 +36,7 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("GET /v1/executions/{id}", s.getExecution)
 	v1.HandleFunc("GET /v1/executions/{id}/history", s.history)
 	v1.HandleFunc("POST /v1/executions/{id}/cancel", s.cancel)
+	v1.HandleFunc("POST /v1/executions/{id}/signals", s.signal)
 	v1.HandleFunc("POST /v1/tasks/poll", s.poll)
 	v1.HandleFunc("POST /v1/tasks/{id}/heartbeat", s.heartbeat)
 	v1.HandleFunc("POST /v1/tasks/{id}/complete", s.complete)
@@ -79,8 +80,9 @@ func (s *server) getWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) startExecution(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Version int             `json:"version"`
-		Input   json.RawMessage `json:"input"`
+		Version   int             `json:"version"`
+		Input     json.RawMessage `json:"input"`
+		TimeoutMS int64           `json:"timeout_ms"` // > 0: the execution ends as TIMED_OUT after this
 	}
 	if !s.decode(w, r, &req) {
 		return
@@ -88,6 +90,7 @@ func (s *server) startExecution(w http.ResponseWriter, r *http.Request) {
 	id, err := s.e.StartExecution(r.Context(), engine.StartRequest{
 		Workflow: r.PathValue("name"), Version: req.Version, Input: req.Input,
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		Timeout:        time.Duration(req.TimeoutMS) * time.Millisecond,
 	})
 	s.reply(w, r, map[string]string{"id": id}, err)
 }
@@ -110,6 +113,19 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 	if id, ok := s.execID(w, r); ok {
 		s.reply(w, r, map[string]string{"status": "CANCELLED"}, s.e.Cancel(r.Context(), id))
 	}
+}
+
+func (s *server) signal(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name    string          `json:"name"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	id, ok := s.execID(w, r)
+	if !ok || !s.decode(w, r, &req) {
+		return
+	}
+	err := s.e.Signal(r.Context(), id, req.Name, req.Payload, r.Header.Get("Idempotency-Key"))
+	s.reply(w, r, map[string]bool{"ok": true}, err)
 }
 
 func (s *server) poll(w http.ResponseWriter, r *http.Request) {
