@@ -154,11 +154,10 @@ button { font: inherit; }
 }
 .table thead th.num { text-align: right; }
 .table td, .table tbody th { padding: 11px 12px; border-bottom: 1px solid var(--rule); vertical-align: baseline; }
-.row-link { position: relative; }
+.row-link { cursor: pointer; }
 .row-link:hover { background: var(--card); }
-.stretch { text-decoration: none; }
-.stretch::after { content: ''; position: absolute; inset: 0; }
-.row-link:hover .stretch { text-decoration: underline; text-underline-offset: 3px; }
+.row-id { text-decoration: none; }
+.row-link:hover .row-id { text-decoration: underline; text-underline-offset: 3px; }
 .wf { font-size: 17px; font-weight: 450; }
 .ver { font: 12px var(--mono); color: var(--muted); }
 .row-error { max-width: 56ch; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ember-text); font-size: 14px; }

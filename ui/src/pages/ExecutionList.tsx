@@ -91,14 +91,23 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
             {data?.map((x) => {
               const end = x.status === 'RUNNING' ? now : Date.parse(x.updated_at)
               return (
-                <tr key={x.id} className="row-link" data-status={x.status}>
+                <tr
+                  key={x.id}
+                  className="row-link"
+                  data-status={x.status}
+                  // The whole row opens the execution; the id stays a real link for keyboard and Cmd-click.
+                  // (Not a stretched ::after overlay: WebKit ignores position on <tr>, so the overlay covered the page.)
+                  onClick={(e) => {
+                    if (!(e.target as Element).closest('a') && !getSelection()?.toString()) location.hash = `#/executions/${x.id}`
+                  }}
+                >
                   <td><StatusMark status={x.status} /></td>
                   <td>
                     <span className="wf">{x.workflow}</span> <span className="ver">v{x.version}</span>
                     {x.error && <div className="row-error" title={x.error}>{x.error}</div>}
                   </td>
                   <td>
-                    <a className="mono stretch" href={`#/executions/${x.id}`} title={x.id}>
+                    <a className="mono row-id" href={`#/executions/${x.id}`} title={x.id}>
                       {shortId(x.id)}
                     </a>
                   </td>
