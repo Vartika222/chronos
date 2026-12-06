@@ -65,7 +65,7 @@ export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; st
       target: s.id,
       type: 'smoothstep',
       animated: running.has(s.id),
-      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: '#1d1d1b' },
+      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: '#7f7f7f' },
     })),
   )
   return (
@@ -74,7 +74,7 @@ export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; st
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        forceColorMode="light"
+        forceColorMode="dark"
         fitView
         fitViewOptions={{ padding: 0.24, maxZoom: 1.1 }}
         minZoom={0.4}

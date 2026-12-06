@@ -1,24 +1,25 @@
 import type { Attempt, StepState } from './api'
 
-// One table for every status the UI draws. Tone is colour (ink, the ember accent, or muted charcoal);
-// mark is shape, so status never relies on colour alone.
-export type Tone = 'ink' | 'ember' | 'muted'
+// One table for every status the UI draws. Tone is emphasis: fg (white), live (the one cyan spark),
+// alert (inverted: white plate, black type; the system has no warm colour), muted (steel).
+// Mark is shape, so status never relies on colour alone.
+export type Tone = 'fg' | 'live' | 'alert' | 'muted'
 export type Mark = 'solid' | 'ring' | 'pulse' | 'dashed' | 'dotted' | 'slash' | 'clock'
 
 export const STATUS: Record<string, { label: string; tone: Tone; mark: Mark }> = {
-  RUNNING: { label: 'Running', tone: 'ink', mark: 'pulse' },
-  COMPLETED: { label: 'Completed', tone: 'ink', mark: 'solid' },
-  FAILED: { label: 'Failed', tone: 'ember', mark: 'solid' },
+  RUNNING: { label: 'Running', tone: 'live', mark: 'pulse' },
+  COMPLETED: { label: 'Completed', tone: 'fg', mark: 'solid' },
+  FAILED: { label: 'Failed', tone: 'alert', mark: 'solid' },
   CANCELLED: { label: 'Cancelled', tone: 'muted', mark: 'slash' },
-  TIMED_OUT: { label: 'Timed out', tone: 'ember', mark: 'clock' }, // phase 5
+  TIMED_OUT: { label: 'Timed out', tone: 'alert', mark: 'clock' }, // phase 5
   // step-only
   PENDING: { label: 'Pending', tone: 'muted', mark: 'dotted' },
-  QUEUED: { label: 'Queued', tone: 'ink', mark: 'ring' },
-  RETRYING: { label: 'Retrying', tone: 'ember', mark: 'ring' },
+  QUEUED: { label: 'Queued', tone: 'fg', mark: 'ring' },
+  RETRYING: { label: 'Retrying', tone: 'alert', mark: 'ring' },
   // attempt results
-  LEASE_EXPIRED: { label: 'Lease expired', tone: 'ember', mark: 'dashed' },
+  LEASE_EXPIRED: { label: 'Lease expired', tone: 'alert', mark: 'dashed' },
   // workers
-  ACTIVE: { label: 'Active', tone: 'ink', mark: 'solid' },
+  ACTIVE: { label: 'Active', tone: 'fg', mark: 'solid' },
   SILENT: { label: 'Silent', tone: 'muted', mark: 'dotted' },
 }
 

@@ -1,248 +1,291 @@
-<!-- Chronos console adaptation of the reference below (the reference itself is unchanged):
-- Fonts: Editorial New → Source Serif 4 (weight 360, the visual weight of Editorial New 300); Canopee/Domaine → Bodoni Moda 800-850; IDs, times and JSON in the system monospace. All self-hosted via @fontsource.
-- Display banners top out at 96px and -0.04em tracking: this is an operator screen, not a poster.
-- Contrast: Charcoal #69645f is 4.4:1 on Parchment, so small secondary text uses #4f4a45; ember text on Parchment uses #a3340e; ember text on Ink uses #ee8a63. #c03f13 stays for fills with white text.
-- Imagery: public-domain 19th-century engravings (ui/src/assets, captions in ui/src/components/plates.ts), printed onto the page with a multiply blend so their paper becomes Parchment. The scans are 500 px wide, so keep plates at 260 px or less.
-- Status is the one place colour carries meaning: ink = normal, ember = failure or warning, charcoal = inactive, always paired with a shape (solid, ring, pulse, dashed, dotted, slash). See ui/src/status.ts.
+<!-- Chronos console adaptation of the reference below (the reference itself is unchanged; it replaces the earlier Miranda broadsheet direction):
+- Fonts: Instrument Serif italic for headings and step names, DM Mono for labels, IDs, times and JSON, Geist for prose. All self-hosted via @fontsource. Display tops out around 88px: this is an operator screen, not a poster.
+- No imagery. The one object with weight is the history tape deck (ui/src/components/TapeDeck.tsx), the console's version of the product device card: white body, 40px radius, teal gradient dot-matrix screen, speaker grille, scalloped stamp, layered inset shadows. It replays an execution's history and worker claims frame by frame.
+- The ghost wordmark is flat #d1d1d1 at 7% opacity: at that strength the spec's grey-to-white fade can't be seen.
+- Status has no warm colour. Tone is emphasis: fg (white), live (the cyan spark, on the mark only), alert (inverted: white pill, black type, for failures, retries, lease expiries, timeouts), muted (steel). It is always paired with a shape (solid, ring, pulse, dashed, dotted, slash, clock). See ui/src/status.ts.
+- Small secondary text uses #8f8f8f rather than Steel #7f7f7f, so it clears 4.5:1 on Midnight.
 -->
 
-# Miranda — Style Reference
-> Old-world broadsheet on warm cream — newspaper editorial for the digital age.
+# Monologue — Style Reference
+> Velvet library with a single blue spark. A vast dark room where a single italic serif headline commands attention and one cyan glow signals action.
 
-**Theme:** light
+**Theme:** dark
 
 Source measurements are normalized; roles and recommendations are interpreted. Font summary lists are independent, not paired by position. HTML examples are reconstructions, not source components.
 
-A vintage broadsheet portfolio rendered on warm parchment stock. Near-black ink dominates text, borders, and large editorial banners; the cream canvas stays quiet and matte, never clinical. Display type is the brand: enormous custom serifs (Canopee, Germgoth) with negative tracking and sub-1.0 line-heights so letters collide and bleed into one another, mimicking woodblock print and 19th-century poster lettering. One warm ember-orange accent appears sparingly — a stamp, a star icon — like a hand-stamped seal. Components stay flat and borderless; depth comes from contrast, not shadow. Layout reads like a zine or newspaper spread: oversized headline banners intercut with tight three-column project grids and full-bleed illustrations.
+Monologue operates as a dark editorial canvas draped in near-black with a single electric teal pulse. The visual identity is anchored by Instrument Serif at dramatic scale — italicized headlines ranging from 28px to 400px create a magazine-cover weight, with the brand wordmark blooming across the full viewport as ghostly gray type. DM Mono handles the technical/UI chrome: labels, tags, and structural annotations that read as system metadata rather than copy. Surfaces are matte and paper-thin against the void; a solitary white download button and the teal-gradient product card provide the only points of physical weight. The mood is late-night workstation meets luxury print — confident, quiet, and typographically opinionated.
 
 ## Tokens — Colors
 
 | Name | Value | Token | Role |
 |------|-------|-------|------|
-| Parchment | `#e2dedb` | `--color-parchment` | Page background, image matte areas — the warm stock everything else is printed on |
-| Bone Cream | `#cdc6be` | `--color-bone-cream` | Card surfaces, secondary panels, subtle inset backgrounds slightly darker than parchment |
-| Ink Black | `#1d1d1b` | `--color-ink-black` | Body text, nav links, borders, large display banner fills, icon strokes — the near-black that carries every contrast-critical role |
-| Charcoal | `#69645f` | `--color-charcoal` | Muted secondary text, subdued borders, quiet typographic accents |
-| Pure Black | `#000000` | `--color-pure-black` | Card outline emphasis, deepest fills, highest-contrast border work on cream surfaces |
-| Ember Orange | `#c03f13` | `--color-ember-orange` | Stamp illustrations, star icon accent, occasional seal/sticker color — the single chromatic punctuation in an otherwise monochrome system |
+| Electric Cyan | `#19d0e8` | `--color-electric-cyan` | Accent text, accent borders, the video card surface, the gradient highlight on the product screen — the only chromatic pulse in an otherwise achromatic system |
+| Sky Signal | `#44ccff` | `--color-sky-signal` | Secondary cyan for gradient stops and product screen illumination |
+| Deep Teal | `#062f34` | `--color-deep-teal` | Card surface base, gradient shadow stop — anchors the teal product card in darkness |
+| Void Black | `#000000` | `--color-void-black` | Page canvas, primary background — the uninterrupted dark field |
+| Obsidian | `#010101` | `--color-obsidian` | Alternative near-black surface when the canvas shifts fractionally off-pure-black |
+| Midnight Surface | `#191919` | `--color-midnight-surface` | Elevated surface — cards, panels, overlay containers sitting one step above the void |
+| Graphite | `#282828` | `--color-graphite` | Mid-tier surface and neutral button fills — the interactive control surface |
+| Charcoal | `#363636` | `--color-charcoal` | Secondary card surface for stacked or grouped containers |
+| Slate | `#3f3f3f` | `--color-slate` | Deep shadow surface and tertiary elevation |
+| Steel Gray | `#7f7f7f` | `--color-steel-gray` | Supporting neutral for secondary UI, dividers, and muted labels. Do not promote it to the primary CTA color |
+| Paper White | `#ffffff` | `--color-paper-white` | Primary text, light surface fills, download button, high-contrast elements |
+| Ghost Gray | `#c0c0c0` | `--color-ghost-gray` | Subtle highlight wash and faint surface luminosity |
 
 ## Tokens — Typography
 
-### Editorial New — Body text, nav, links, card descriptions, smaller headings — the workhorse serif · `--font-editorial-new`
-- **Substitute:** Tiempos Text or Source Serif 4
-- **Weights:** 300
-- **Sizes:** 16px, 17px, 19px, 20px, 24px, 29px, 31px, 32px, 37px, 86px
-- **Line height:** 0.93, 1.08, 1.11, 1.15, 1.16, 1.18, 1.20, 1.25, 1.27, 1.33, 1.36
-- **Letter spacing:** -0.0400em to -0.0100em; tighter at larger sizes
-- **Role:** Body text, nav, links, card descriptions, smaller headings — the workhorse serif
-
-### Canopee — Display headlines and section titles — the signature font for oversize banners (MIRANDA, WEBSITE, INTERACTIVE ARTIST!) · `--font-canopee`
-- **Substitute:** Migra or Bodoni Moda at heavy weight
+### sans-serif — sans-serif — detected in extracted data but not described by AI · `--font-sans-serif`
 - **Weights:** 400
-- **Sizes:** 17px, 20px, 22px, 23px, 32px, 43px, 65px, 72px, 86px, 109px, 112px, 118px, 122px, 202px, 212px, 366px, 432px, 446px, 533px
-- **Line height:** 0.71, 0.73, 0.77, 0.78, 0.79, 0.81, 0.91, 1.00, 1.25
-- **Letter spacing:** -0.0890em to -0.0070em; extreme tightening at display sizes
-- **Role:** Display headlines and section titles — the signature font for oversize banners (MIRANDA, WEBSITE, INTERACTIVE ARTIST!)
+- **Sizes:** 12px
+- **Line height:** 1.2
+- **Role:** sans-serif — detected in extracted data but not described by AI
 
-### Domaine Display — Mid-weight display headings, body emphasis, secondary hero text — bridges Editorial New's restraint and Canopee's drama · `--font-domaine-display`
-- **Substitute:** Playfair Display or GT Super
-- **Weights:** 500
-- **Sizes:** 20px, 22px, 32px, 65px, 72px, 86px, 109px, 118px, 122px, 446px
-- **Line height:** 0.73, 0.78, 0.79, 0.91, 1.00
-- **Letter spacing:** -0.0600em to -0.0200em
-- **Role:** Mid-weight display headings, body emphasis, secondary hero text — bridges Editorial New's restraint and Canopee's drama
-
-### Germgoth — Rare gothic/blackletter accent — used for occasional impact moments that need medieval or poster-poster weight · `--font-germgoth`
-- **Substitute:** Pirata One or IM Fell English
+### Instrument Serif — Display and heading — italicized editorial serif at dramatic scale. The brand wordmark reaches 400px filling the viewport; section headlines land at 64–96px. Negative letter-spacing tightens the serif into compact magazine-display density. · `--font-instrument-serif`
+- **Substitute:** Playfair Display, EB Garamond, Cormorant Garamond
 - **Weights:** 400
-- **Sizes:** 158px
-- **Line height:** normal
-- **Letter spacing:** -0.0040em
-- **Role:** Rare gothic/blackletter accent — used for occasional impact moments that need medieval or poster-poster weight
+- **Sizes:** 28px, 30px, 32px, 40px, 48px, 64px, 70px, 72px, 96px, 393px, 403px
+- **Line height:** 1.0–1.3
+- **Letter spacing:** -0.04em at 64px and above; -0.03em at 48px; 0.008em at 32px
+- **Role:** Display and heading — italicized editorial serif at dramatic scale. The brand wordmark reaches 400px filling the viewport; section headlines land at 64–96px. Negative letter-spacing tightens the serif into compact magazine-display density.
+
+### DM Mono — Mono UI chrome — labels, tags, metadata, button text, the 'MADE BY EVERY' stamp, the download button label, feature annotations. Reads as system metadata. The 32px usage appears in product device labels. · `--font-dm-mono`
+- **Substitute:** JetBrains Mono, IBM Plex Mono, Space Mono
+- **Weights:** 400
+- **Sizes:** 10px, 12px, 14px, 15px, 16px, 18px, 20px, 32px
+- **Line height:** 1.2–1.5
+- **Letter spacing:** -0.01em at 20px; 0.015–0.021em at 10–14px (slight positive tracking for tag/caps usage)
+- **Role:** Mono UI chrome — labels, tags, metadata, button text, the 'MADE BY EVERY' stamp, the download button label, feature annotations. Reads as system metadata. The 32px usage appears in product device labels.
+
+### Geist — Body text — 17px single weight for paragraphs and descriptions. The slightly larger-than-default body size (17 vs 16) gives copy room to breathe against the dense UI chrome. · `--font-geist`
+- **Substitute:** Inter, system-ui
+- **Weights:** 400
+- **Sizes:** 17px
+- **Line height:** 1.4
+- **Role:** Body text — 17px single weight for paragraphs and descriptions. The slightly larger-than-default body size (17 vs 16) gives copy room to breathe against the dense UI chrome.
+
+### system-ui — Fallback body and link text — appears in utility contexts where a system font is appropriate · `--font-system-ui`
+- **Substitute:** Inter, -apple-system, Segoe UI
+- **Weights:** 400
+- **Sizes:** 16px
+- **Line height:** 1.5
+- **Role:** Fallback body and link text — appears in utility contexts where a system font is appropriate
+
+### SF Pro Display Regular — SF Pro Display Regular — detected in extracted data but not described by AI · `--font-sf-pro-display-regular`
+- **Weights:** 400
+- **Sizes:** 16px
+- **Line height:** 1.4
+- **Letter spacing:** -0.006
+- **Role:** SF Pro Display Regular — detected in extracted data but not described by AI
 
 ### Type Scale
 
 | Role | Family | Weight | Size | Line Height | Letter Spacing | Token |
 |------|--------|--------|------|-------------|----------------|-------|
-| caption | — | — | 14px | 1.18 | -0.27px | `--text-caption` |
-| body-sm | — | — | 16px | 1.27 | -0.16px | `--text-body-sm` |
-| subheading | — | — | 22px | 1.18 | -0.55px | `--text-subheading` |
-| heading-sm | — | — | 32px | 1.11 | -0.96px | `--text-heading-sm` |
-| heading | — | — | 65px | 0.91 | -2.08px | `--text-heading` |
-| heading-lg | — | — | 122px | 0.79 | -4.88px | `--text-heading-lg` |
-| display | — | — | 446px | 0.73 | -22.3px | `--text-display` |
+| caption | — | — | 10px | 1.4 | 0.21px | `--text-caption` |
+| body | — | — | 17px | 1.4 | 0px | `--text-body` |
+| subheading | — | — | 20px | 1.2 | -0.2px | `--text-subheading` |
+| heading-sm | — | — | 32px | 1.1 | 0.26px | `--text-heading-sm` |
+| heading | — | — | 48px | 1.1 | -1.44px | `--text-heading` |
+| heading-lg | — | — | 72px | 1 | -2.16px | `--text-heading-lg` |
+| display | — | — | 96px | 0.9 | -3.84px | `--text-display` |
 
 ## Tokens — Spacing & Shapes
 
-**Base unit:** 4px
-
-**Density:** comfortable
+**Density:** compact
 
 ### Spacing Scale
 
 | Name | Value | Token |
 |------|-------|-------|
-| 4 | 4px | `--spacing-4` |
-| 7 | 7px | `--spacing-7` |
+| 5 | 5px | `--spacing-5` |
+| 6 | 6px | `--spacing-6` |
+| 8 | 8px | `--spacing-8` |
+| 9 | 9px | `--spacing-9` |
 | 10 | 10px | `--spacing-10` |
+| 11 | 11px | `--spacing-11` |
 | 12 | 12px | `--spacing-12` |
 | 14 | 14px | `--spacing-14` |
-| 17 | 17px | `--spacing-17` |
-| 22 | 22px | `--spacing-22` |
-| 28 | 28px | `--spacing-28` |
-| 29 | 29px | `--spacing-29` |
-| 36 | 36px | `--spacing-36` |
-| 43 | 43px | `--spacing-43` |
-| 58 | 58px | `--spacing-58` |
-| 65 | 65px | `--spacing-65` |
-| 115 | 115px | `--spacing-115` |
+| 16 | 16px | `--spacing-16` |
+| 18 | 18px | `--spacing-18` |
+| 19 | 19px | `--spacing-19` |
+| 20 | 20px | `--spacing-20` |
+| 24 | 24px | `--spacing-24` |
+| 32 | 32px | `--spacing-32` |
+| 40 | 40px | `--spacing-40` |
+| 72 | 72px | `--spacing-72` |
 
 ### Border Radius
 
 | Element | Value |
 |---------|-------|
-| tags | 2.88px |
-| cards | 11.52px |
-| images | 0px |
-| buttons | 2.88px |
+| tags | 100000px |
+| cards | 18px |
+| large | 12px |
+| small | 4px |
+| medium | 8px |
+| buttons | 100000px |
+| productDevice | 40px |
 
 ### Shadows
 
 | Name | Value | Token |
 |------|-------|-------|
-| sm | `rgba(29, 29, 27, 0.2) -4px 4px 6px 0px` | `--shadow-sm` |
-| sm-2 | `rgba(29, 29, 27, 0.2) -5px 3px 6px 0px` | `--shadow-sm-2` |
+| subtle | `rgba(0, 0, 0, 0.7) 3px 3px 2px 0px inset, rgba(255, 255, ...` | `--shadow-subtle` |
+| sm | `rgba(0, 0, 0, 0.25) 0px 4px 4px 0px, rgba(255, 255, 255, ...` | `--shadow-sm` |
+| subtle-2 | `rgba(0, 0, 0, 0.63) 0px 0px 0px 1px` | `--shadow-subtle-2` |
+| md | `rgb(14, 93, 102) 6px 6px 10px 0px inset, rgba(255, 255, 2...` | `--shadow-md` |
 
 ### Layout
 
-- **Page max-width:** 1440px
-- **Section gap:** 43px
+- **Page max-width:** 1200px
+- **Section gap:** 80px
 - **Card padding:** 24px
-- **Element gap:** 14px
+- **Element gap:** 10px
 
 ## Components
 
-### Editorial Header Bar
-**Role:** Top navigation strip
+### Brand Wordmark Background
+**Role:** Atmospheric full-viewport type
 
-Full-width Parchment (#e2dedb) bar with location label left ('Amsterdam, NL'), centered brand name in Editorial New 19-20px weight 300, and hamburger icon right. 1px Ink Black border-bottom for hairline separation.
+The word 'Monologue' rendered in Instrument Serif at ~400px, light gray (#c0c0c0 to #d1d1d1 gradient fading to white), positioned to overflow the viewport edges. Serves as a watermark/ghost text — the primary background element, not a heading. z-index behind all content.
 
-### Project Grid Card
-**Role:** Work showcase tile
+### Product Device Card
+**Role:** Hero product visual
 
-3-column grid card. Thumbnail image with 0px radius fills top. Below: project title in Editorial New 20px weight 300, a 2.88px-radius square NEW badge in Ember Orange (#c03f13) with white text, and a 2-3 line description in Editorial New 16-17px. No card border; separation comes from whitespace alone.
+White (#ffffff) rounded body at 40px radius, ~360px wide. Contains a dark teal gradient screen (linear-gradient(rgb(32,177,195), rgb(3,67,75))) with a pixelated/dot-matrix display texture, and a speaker grille on the left side rendered as a grid of black dots. A 'Download' pill button with the Apple icon sits at the bottom of the screen. Multi-layer inset and outset shadows create a tangible, physical-device quality. A 'MADE BY EVERY' stamp badge protrudes from the top edge.
 
-### Display Banner Block
-**Role:** Hero/section divider
+### Every Stamp Badge
+**Role:** Brand attribution stamp
 
-Full-width Ink Black (#1d1d1b) rectangle spanning the page with oversize Canopee text in Parchment (#e2dedb). Text sizes 202-533px, line-height 0.71-0.79 so letters nearly touch. Negative letter-spacing up to -0.089em. This is the system's most recognizable pattern.
+Navy (#1a3a4a) scalloped/wavy-edge badge, ~140px wide, positioned overlapping the top of the product card. 'MADE BY' in DM Mono 10px white above 'EVERY' in DM Mono 18–20px white. Heavy inset shadow (rgba(0,0,0,0.7) 3px 3px 2px inset) gives it a postage-stamp embossed feel. Attached to the product device at the top.
 
-### NEW Badge
-**Role:** Project freshness tag
+### Download Button (Light Pill)
+**Role:** Primary download CTA
 
-Small square 2.88px-radius tag, Ember Orange (#c03f13) background, Editorial New 12-14px weight 300 white text. Sits inline with project title.
+White (#ffffff) background, black text and Apple icon, DM Mono 12px. Fully rounded (100000px radius). ~120px wide × 32px tall. Minimal — no border, no shadow. The sole light element on the dark canvas, creating high-contrast focal weight.
 
-### Portrait Illustration Card
-**Role:** Large artwork showcase
+### Watch Video Card
+**Role:** Secondary CTA / video preview
 
-Full-bleed digital illustration with tight cropping. No border, no radius. Caption sits below in Canopee or Domaine Display at 43-86px, line-height 0.91-0.79, weight 400-500. The illustration does the heavy lifting; type acts as a placard.
+Teal-tinted dark surface in the top-right of the hero. Contains a small video thumbnail (landscape crop, ~80px) with a 'Watch video' play-button overlay, plus the label 'Introducing Monologue notes' in white italic serif at 14–16px. Rounded 8px corners. Functions as a soft secondary action.
 
-### Drop Cap Bio Block
-**Role:** Author introduction
+### Section Heading (Italic Serif)
+**Role:** Editorial section title
 
-Two-column intro: left column opens with a large Canopee drop cap (the brand's first letter) at 86px+, then Editorial New body text. Right column holds a larger Canopee headline ('CREATIVE DEVELOPER BASED IN AMSTERDAM, NL.') at 65-72px. The drop cap is the only typographic flourish in body text.
+Instrument Serif 400 italic, 64–72px, white (#ffffff). Left-aligned. Negative letter-spacing -0.04em tightens the serif. Two-line max width creates a magazine-column feel. Paired with a subheading in Geist 17px #7f7f7f or white at reduced opacity.
 
-### Stamp Seal Illustration
-**Role:** Decorative editorial accent
+### Feature Annotation Row
+**Role:** Feature callout with product image
 
-Perforated-edge postage-stamp rectangle at 11.52px radius, off-white interior with Ember Orange sunburst graphic, handwritten signature line, and two metadata rows ('NAME', 'BIRTH') in tiny Editorial New caps. Functions as a signature mark, not a functional UI element.
+Two-column layout: left side has a DM Mono 12–14px label (e.g. 'Auto formatting') in white with positive letter-spacing, plus a Geist 17px description in muted gray (#7f7f7f). Right side has a product screenshot card with the email composition UI. 10px row gap between label and description.
 
-### Three-Column Section Header
-**Role:** Featured work intro
+### Email Composition Card
+**Role:** Product feature screenshot
 
-Left card: image. Center card: massive Canopee heading ('ALL WORK!') in 65-86px with short Editorial New subhead. Right card: image. Visual rhythm of image-type-image. Center column centered.
+Dark surface (#191919 or similar), rounded 8–12px, showing an email draft UI. Contains fields for 'To:', 'Subject:', 'From:' in DM Mono, and body text in Geist. The content area uses a teal-to-dark gradient as background. This is the 'Monologue in action' visual — demonstrates auto-formatted voice output.
 
-### Text Link with Underline
-**Role:** Inline navigation/CTA
+### Testimonial Block
+**Role:** Social proof quote
 
-Editorial New 16-19px weight 300, Ink Black (#1d1d1b) color, 1px underline offset 3px. Hover darkens to Pure Black. No background fill, no button shape — editorial hyperlinks stay as text.
+Centered layout. Italic Instrument Serif 24–28px white quote text. Below: a small circular avatar placeholder, name in DM Mono 12px, and title/role in DM Mono 10px in muted gray. 40–60px vertical padding. Minimal — no card background, floats on the void.
 
-### Project Metadata Row
-**Role:** Work card footer detail
+### Language Pill
+**Role:** Feature tag / language support indicator
 
-Single-line row of Editorial New 14-16px caption text in Charcoal (#69645f) below project description, listing role/agency/year. Acts as a byline.
+DM Mono 12px, white or muted gray text, no background, no border. Arranged in a horizontal row at the section bottom. The first item (the language name) is styled in italic Instrument Serif as a section sub-label. Fully rounded layout with ~20px gap between pills.
+
+### Accent Text Link
+**Role:** Inline accent / emphasis link
+
+Electric Cyan (#19d0e8) text, Geist or DM Mono, often italic. Used for the word 'Every' in the hero subtext and for other inline emphasis. The cyan appears at most 2–3 times per screen — always as a small punctuation mark, never as a full CTA background.
+
+### Ghost Button
+**Role:** Secondary text button
+
+Transparent background, 1px white or gray border, white text in DM Mono 12px, 8px radius, 8–10px vertical padding, 14–16px horizontal padding. Used for secondary actions when a light-fill primary isn't appropriate.
 
 ## Do's and Don'ts
 
 ### Do
-- Use Canopee at 200px+ for any section-divider banner — display sizes below 122px lose the system's defining character
-- Set line-height below 0.85 on all Canopee display text so letters crowd and nearly collide; this is the signature, not a bug
-- Pair every project card with a 2.88px-radius square NEW badge in Ember Orange (#c03f13) — the badge is the only chromatic note in a monochrome page
-- Use Editorial New weight 300 exclusively for body, nav, and small headings — heavier weights break the editorial restraint
-- Let images bleed to the card edge with 0px radius; sharp corners are part of the broadsheet language
-- Keep the page background Parchment (#e2dedb) and card surfaces Bone Cream (#cdc6be) — never introduce a white or cool gray
-- Use negative letter-spacing on all Canopee and Domaine Display headings; positive tracking destroys the printed-poster feel
+- Use Instrument Serif italic at 64–96px for section headlines — the editorial weight is the brand's primary signature
+- Let the brand wordmark bleed beyond viewport edges at ~400px as a ghosted background layer
+- Use DM Mono for all UI chrome, labels, buttons, and metadata — never use a proportional font for system annotations
+- Apply the teal accent (#19d0e8) at most 2–3 times per viewport — it should feel like a spark, not a wash
+- Use fully rounded (100000px) radius for all pills, tags, and the download button
+- Use 18–40px radius for cards and the product device — the generous rounding signals physical tangibility
+- Layer complex inset + outset shadows on the product device card to create a real-object quality on the void canvas
 
 ### Don't
-- Do not introduce gradients, glassmorphism, or modern blur effects — this is a 1890s broadsheet, not 2024 SaaS
-- Do not use border-radius above 12px on any element — sharp geometry defines the print aesthetic
-- Do not add more than one chromatic accent — the Ember Orange only works because the rest is monochrome
-- Do not center-align body text longer than two lines; flush-left only for paragraphs
-- Do not use shadows for general depth; reserve the directional ink-color shadow for project cards only
-- Do not substitute system sans-serifs (Inter, Helvetica) for any of the four custom faces — the serif/gothic mix is load-bearing
-- Do not use line-height above 1.0 on display headings — open spacing kills the compressed woodblock feel
+- Do not use bright or warm accent colors — the system is monastically dark with one cold teal point
+- Do not use heavy drop shadows on text or flat cards — elevation should be reserved for the product device and stamps
+- Do not use Inter or a geometric sans for headings — the italic serif is non-negotiable brand identity
+- Do not use small heading sizes (below 28px) for Instrument Serif — it needs scale to function
+- Do not apply the teal as a background fill on buttons or large surfaces — it belongs in text, thin borders, and the gradient
+- Do not use sharp corners (< 4px radius) on interactive elements — the system curves everything
+- Do not center-align body paragraphs — left-align for editorial column behavior, center only for testimonials and the wordmark
 
 ## Surfaces
 
 | Level | Name | Value | Purpose |
 |-------|------|-------|---------|
-| 0 | Parchment | `#e2dedb` | Page background |
-| 1 | Bone Cream | `#cdc6be` | Card and panel surface |
-| 2 | Ink Black | `#1d1d1b` | Full-width display banner fill |
-| 3 | Pure Black | `#000000` | Deepest card border emphasis |
+| 0 | Void | `#000000` | Page canvas, unbroken background |
+| 1 | Midnight | `#191919` | Cards, panels, raised containers |
+| 2 | Graphite | `#282828` | Interactive surfaces, button fills, elevated UI |
+| 3 | Charcoal | `#363636` | Nested card backgrounds, grouped content blocks |
+| 4 | Paper | `#ffffff` | Inverted light surface — download button, product device body |
 
 ## Elevation
 
-- **Project Card:** `rgba(29, 29, 27, 0.2) -4px 4px 6px 0px`
-- **Portrait Card:** `rgba(29, 29, 27, 0.2) -5px 3px 6px 0px`
+- **Product device card:** `rgba(0, 0, 0, 0.25) 0px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px, rgba(0, 0, 0, 0.5) 1px 1px 1px 0px inset, rgba(0, 0, 0, 0.7) 2px 2px 12px 0px inset`
+- **Stamp/badge:** `rgba(0, 0, 0, 0.7) 3px 3px 2px 0px inset, rgba(255, 255, 255, 0.25) 3px 2px 2px 0px`
+- **Raised card:** `rgba(0, 0, 0, 0.63) 0px 0px 0px 1px`
+- **Teal gradient card:** `rgb(14, 93, 102) 6px 6px 10px 0px inset, rgba(255, 255, 255, 0.2) 4px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px`
 
 ## Imagery
 
-Digital illustration dominates over photography. Portrait subjects are stylized semi-realistic digital paintings with dramatic lighting (rim-lit faces, saturated backgrounds, painterly texture). Project thumbnails lean toward moody interior photography (warm wood, cool blue retail spaces). Illustrations are tightly cropped, often filling the full card width, with no border or padding buffer. One Ember Orange graphic accent (stamp sunburst) appears as a decorative seal. The overall treatment feels like a curated magazine spread — every image is art-directed, never stock.
+Imagery is minimal and product-centric. The dominant visual is the product device card — a physical, tangible object rendered with multi-layer shadows to feel like a real device sitting on a dark surface. Email composition screenshots appear as feature illustrations inside dark cards, showing the product's output rather than abstract graphics. The background carries a subtle fabric/ripple texture (dark water-like undulations) that adds atmospheric depth without literal imagery. No photography, no lifestyle shots, no people — the product IS the hero, and everything else is typographic atmosphere.
 
 ## Layout
 
-Full-bleed page with max-width ~1440px centered. The top opens with a thin header bar, then a three-column 'featured work' strip (image, type, image). A full-width Ink Black display banner (MIRANDA) crashes through the middle, acting as a typographic section break. Below: alternating two-column and three-column blocks of project cards and portrait illustrations, each separated by generous 43px vertical rhythm. Another full-width banner (WEBSITE) punctuates the lower half. The footer is a simple two-column text block. Navigation is minimal — a single hamburger icon top-right, no persistent nav bar. The grid is consistent: always 3 equal columns at the top tier, breaking into 2 or 1 for illustrative sections. Vertical spacing is comfortable but not airy; the density feels curated, not sparse.
+Full-bleed dark canvas with content constrained to ~1200px max width. The hero is a split composition: left half holds the headline and download button in generous whitespace, right half holds the teal video card at the top corner. The massive 'Monologue' wordmark spans the full viewport width as a background watermark, overflowing the content container. Below the fold, sections alternate between centered text blocks and two-column layouts (text-left, product-screenshot-right). Vertical rhythm is generous — 80px section gaps create breathing room between dense information blocks. The language support row sits as a horizontal strip near the bottom, single-line, with the italic serif label 'Supports 100+ languages' anchoring the left edge.
 
 ## Agent Prompt Guide
 
 **Quick Color Reference**
-- background: #e2dedb (Parchment)
-- surface/card: #cdc6be (Bone Cream)
-- text: #1d1d1b (Ink Black)
-- border: #1d1d1b or #000000
-- accent: #c03f13 (Ember Orange)
-- primary action: #1d1d1b (filled action)
+- text: #ffffff
+- background: #000000
+- card surface: #191919
+- border / hairline: #282828
+- accent: #19d0e8
+- primary action: #282828 (filled action)
 
-**Example Component Prompts**
+**3-5 Example Component Prompts**
 
-1. *Full-width display banner*: Ink Black (#1d1d1b) rectangle spanning 1440px, height auto. Inside, the word 'MIRANDA' in Canopee 446px, weight 400, color #e2dedb, line-height 0.73, letter-spacing -22.3px. Letters should nearly touch.
+1. **Hero section with ghost brand wordmark**: Black (#000000) full-bleed background. Instrument Serif italic, 72px, #ffffff, letter-spacing -0.04em for the headline. DM Mono 12px, #7f7f7f for subtext. A ghost 'Monologue' wordmark in Instrument Serif ~400px, #c0c0c0, positioned as an absolute background layer overflowing the viewport. Geist 17px, #7f7f7f for body description.
 
-2. *Project card*: Bone Cream (#cdc6be) surface, no visible border, 24px internal padding. Top: full-width image at 0px radius. Below: 'AVRO&KO' in Editorial New 20px weight 300 color #1d1d1b, followed by a 2.88px-radius square badge (background #c03f13, text 'NEW' in Editorial New 12px weight 300 color #e2dedb). Description in Editorial New 16px weight 300 color #1d1d1b, line-height 1.27.
+2. **Product device card**: White (#ffffff) rounded body at 40px radius, 360px wide. Contains a dark teal gradient screen (linear-gradient(rgb(32,177,195), rgb(3,67,75))) with a dot-matrix texture. A white 'Download' pill button (DM Mono 12px, Apple icon, 100000px radius) sits at the bottom of the screen. Multi-layer shadow: rgba(0,0,0,0.25) 0px 4px 4px, rgba(255,255,255,0.25) 1px 1px 2px, rgba(0,0,0,0.5) 1px 1px 1px inset, rgba(0,0,0,0.7) 2px 2px 12px inset.
 
-3. *Portrait illustration block*: Two-column layout. Left: a vertical digital painting illustration filling the column, 0px radius. Right: 'DIGITAL ART DIRECTOR / INTERACTIVE DESIGNER' in Canopee 86px weight 400, color #1d1d1b, line-height 0.91, letter-spacing -2.08px.
+3. **Section heading with two-column feature layout**: Left column: Instrument Serif italic 64px, #ffffff, letter-spacing -0.04em. Geist 17px, #7f7f7f for subtext. Right column: dark card (#191919, 8px radius) containing a product screenshot. 80px vertical gap from previous section. 10px row gap between label and description in the feature annotation.
 
-4. *Editorial header bar*: Parchment (#e2dedb) background, 1px Ink Black (#1d1d1b) bottom border. Left: 'Amsterdam, NL' in Editorial New 19px weight 300. Center: 'The Niccolò Portfolio' in Editorial New 19px weight 300. Right: hamburger icon (3 horizontal Ink Black lines).
+4. **Language pill row**: Horizontal strip at section bottom. Left anchor: 'Supports 100+ languages' in Instrument Serif italic, 28px, #ffffff. Followed by DM Mono 12px tags (#7f7f7f): 'English', 'Portuguese', 'Cantonese', 'Japanese', 'Korean', 'Russian', 'Italian'. 20px gap between tags, no backgrounds.
 
-5. *Stamp seal accent*: 11.52px-radius perforated-edge rectangle, background #e2dedb, with an Ember Orange (#c03f13) sunburst icon, a signature line, and two tiny text rows ('NAME Niccolò Miranda' / 'BIRTH 18/10/1995') in Editorial New 11px.
+5. **Testimonial block**: Centered, no card background. Instrument Serif italic 28px, #ffffff for the quote. Below: 32px circular avatar placeholder (#282828). Name in DM Mono 12px white, role in DM Mono 10px #7f7f7f. 60px vertical padding top and bottom.
+
+## Gradient System
+
+Two distinct gradient families: (1) **Teal signal gradient** — linear-gradient(rgb(32,177,195) 0%, rgb(3,67,75) 100%) — used exclusively on the product device screen and the email composition card backgrounds. This gradient creates the brand's only saturated color field. (2) **Light fade gradient** — linear-gradient(rgb(209,209,209) 0%, rgb(255,255,255) 100%) — applied to the ghosted wordmark text and other large-scale gray type that needs to fade into lighter values. The teal gradient always points vertically with the lighter cyan on top; the light gradient always points vertically with the darker gray on top. No diagonal or multi-stop gradients are used.
+
+## Typography Pairing Philosophy
+
+The system uses a three-font editorial model: Instrument Serif (display), DM Mono (UI/system metadata), and Geist (body). The serif carries voice and personality; the mono carries function and precision; the sans carries readable prose. Never mix these roles. Headlines are always Instrument Serif italic — the italic is a brand marker, not a style option. Mono text often uses positive letter-spacing (0.015–0.021em) at small sizes to give labels a deliberate, spaced-out quality. Serif text always uses negative tracking at display sizes to tighten the magazine-display feel.
 
 ## Similar Brands
 
-- **Locomotive (locomotive.ca)** — Same broadsheet editorial typography with extreme display sizes and tight letter-spacing on a cream/warm background
-- **Pentagram portfolio pages** — Newspaper-grid layouts, oversize serif headlines bleeding off cards, monochrome with single chromatic stamp accent
-- **Rauno Freiberg (raunofreiberg.com)** — Custom display faces, sharp-cornered image cards, generous whitespace on warm neutral canvas
-- **Resn (resn.co.nz)** — Playful experimental portfolio that uses oversize custom type as architectural elements rather than body copy
-- **Frank Chimero** — Editorial portfolio tradition — broadsheet-inspired, serif-driven, monochrome with intentional restraint
+- **Linear** — Same dark canvas with generous spacing, restrained accent use, and editorial product presentation
+- **Vercel** — Similar near-black surfaces, mono labels for system chrome, and one cool accent against monochrome
+- **Raycast** — Dark-mode productivity app with mono UI typography and a single chromatic accent for interactive elements
+- **Every.to** — The parent publication uses the same Instrument Serif italic + DM Mono pairing for editorial product pages
+- **Things 3** — Premium dark UI with generous rounding, physical card metaphors, and restrained accent color philosophy
 
 ## Quick Start
 
@@ -251,90 +294,112 @@ Full-bleed page with max-width ~1440px centered. The top opens with a thin heade
 ```css
 :root {
   /* Colors */
-  --color-parchment: #e2dedb;
-  --color-bone-cream: #cdc6be;
-  --color-ink-black: #1d1d1b;
-  --color-charcoal: #69645f;
-  --color-pure-black: #000000;
-  --color-ember-orange: #c03f13;
+  --color-electric-cyan: #19d0e8;
+  --color-sky-signal: #44ccff;
+  --color-deep-teal: #062f34;
+  --color-void-black: #000000;
+  --color-obsidian: #010101;
+  --color-midnight-surface: #191919;
+  --color-graphite: #282828;
+  --color-charcoal: #363636;
+  --color-slate: #3f3f3f;
+  --color-steel-gray: #7f7f7f;
+  --color-paper-white: #ffffff;
+  --color-ghost-gray: #c0c0c0;
 
   /* Typography — Font Families */
-  --font-editorial-new: 'Editorial New', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-canopee: 'Canopee', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-domaine-display: 'Domaine Display', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-germgoth: 'Germgoth', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans-serif: 'sans-serif', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-instrument-serif: 'Instrument Serif', ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-dm-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-geist: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-system-ui: 'system-ui', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sf-pro-display-regular: 'SF Pro Display Regular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Typography — Scale */
-  --text-caption: 14px;
-  --leading-caption: 1.18;
-  --tracking-caption: -0.27px;
-  --text-body-sm: 16px;
-  --leading-body-sm: 1.27;
-  --tracking-body-sm: -0.16px;
-  --text-subheading: 22px;
-  --leading-subheading: 1.18;
-  --tracking-subheading: -0.55px;
+  --text-caption: 10px;
+  --leading-caption: 1.4;
+  --tracking-caption: 0.21px;
+  --text-body: 17px;
+  --leading-body: 1.4;
+  --tracking-body: 0px;
+  --text-subheading: 20px;
+  --leading-subheading: 1.2;
+  --tracking-subheading: -0.2px;
   --text-heading-sm: 32px;
-  --leading-heading-sm: 1.11;
-  --tracking-heading-sm: -0.96px;
-  --text-heading: 65px;
-  --leading-heading: 0.91;
-  --tracking-heading: -2.08px;
-  --text-heading-lg: 122px;
-  --leading-heading-lg: 0.79;
-  --tracking-heading-lg: -4.88px;
-  --text-display: 446px;
-  --leading-display: 0.73;
-  --tracking-display: -22.3px;
+  --leading-heading-sm: 1.1;
+  --tracking-heading-sm: 0.26px;
+  --text-heading: 48px;
+  --leading-heading: 1.1;
+  --tracking-heading: -1.44px;
+  --text-heading-lg: 72px;
+  --leading-heading-lg: 1;
+  --tracking-heading-lg: -2.16px;
+  --text-display: 96px;
+  --leading-display: 0.9;
+  --tracking-display: -3.84px;
 
   /* Typography — Weights */
-  --font-weight-light: 300;
   --font-weight-regular: 400;
-  --font-weight-medium: 500;
 
   /* Spacing */
-  --spacing-unit: 4px;
-  --spacing-4: 4px;
-  --spacing-7: 7px;
+  --spacing-5: 5px;
+  --spacing-6: 6px;
+  --spacing-8: 8px;
+  --spacing-9: 9px;
   --spacing-10: 10px;
+  --spacing-11: 11px;
   --spacing-12: 12px;
   --spacing-14: 14px;
-  --spacing-17: 17px;
-  --spacing-22: 22px;
-  --spacing-28: 28px;
-  --spacing-29: 29px;
-  --spacing-36: 36px;
-  --spacing-43: 43px;
-  --spacing-58: 58px;
-  --spacing-65: 65px;
-  --spacing-115: 115px;
+  --spacing-16: 16px;
+  --spacing-18: 18px;
+  --spacing-19: 19px;
+  --spacing-20: 20px;
+  --spacing-24: 24px;
+  --spacing-32: 32px;
+  --spacing-40: 40px;
+  --spacing-72: 72px;
 
   /* Layout */
-  --page-max-width: 1440px;
-  --section-gap: 43px;
+  --page-max-width: 1200px;
+  --section-gap: 80px;
   --card-padding: 24px;
-  --element-gap: 14px;
+  --element-gap: 10px;
 
   /* Border Radius */
-  --radius-sm: 2.88px;
-  --radius-lg: 7.2px;
-  --radius-xl: 11.52px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 18px;
+  --radius-3xl: 24px;
+  --radius-3xl-2: 40px;
+  --radius-full: 52px;
+  --radius-full-2: 56px;
+  --radius-full-3: 60px;
+  --radius-full-4: 100px;
+  --radius-full-5: 900px;
+  --radius-full-6: 100000px;
 
   /* Named Radii */
-  --radius-tags: 2.88px;
-  --radius-cards: 11.52px;
-  --radius-images: 0px;
-  --radius-buttons: 2.88px;
+  --radius-tags: 100000px;
+  --radius-cards: 18px;
+  --radius-large: 12px;
+  --radius-small: 4px;
+  --radius-medium: 8px;
+  --radius-buttons: 100000px;
+  --radius-productdevice: 40px;
 
   /* Shadows */
-  --shadow-sm: rgba(29, 29, 27, 0.2) -4px 4px 6px 0px;
-  --shadow-sm-2: rgba(29, 29, 27, 0.2) -5px 3px 6px 0px;
+  --shadow-subtle: rgba(0, 0, 0, 0.7) 3px 3px 2px 0px inset, rgba(255, 255, 255, 0.25) 3px 2px 2px 0px;
+  --shadow-sm: rgba(0, 0, 0, 0.25) 0px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px, rgba(0, 0, 0, 0.5) 1px 1px 1px 0px inset, rgba(0, 0, 0, 0.7) 2px 2px 12px 0px inset;
+  --shadow-subtle-2: rgba(0, 0, 0, 0.63) 0px 0px 0px 1px;
+  --shadow-md: rgb(14, 93, 102) 6px 6px 10px 0px inset, rgba(255, 255, 255, 0.2) 4px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px;
 
   /* Surfaces */
-  --surface-parchment: #e2dedb;
-  --surface-bone-cream: #cdc6be;
-  --surface-ink-black: #1d1d1b;
-  --surface-pure-black: #000000;
+  --surface-void: #000000;
+  --surface-midnight: #191919;
+  --surface-graphite: #282828;
+  --surface-charcoal: #363636;
+  --surface-paper: #ffffff;
 }
 ```
 
@@ -343,65 +408,86 @@ Full-bleed page with max-width ~1440px centered. The top opens with a thin heade
 ```css
 @theme {
   /* Colors */
-  --color-parchment: #e2dedb;
-  --color-bone-cream: #cdc6be;
-  --color-ink-black: #1d1d1b;
-  --color-charcoal: #69645f;
-  --color-pure-black: #000000;
-  --color-ember-orange: #c03f13;
+  --color-electric-cyan: #19d0e8;
+  --color-sky-signal: #44ccff;
+  --color-deep-teal: #062f34;
+  --color-void-black: #000000;
+  --color-obsidian: #010101;
+  --color-midnight-surface: #191919;
+  --color-graphite: #282828;
+  --color-charcoal: #363636;
+  --color-slate: #3f3f3f;
+  --color-steel-gray: #7f7f7f;
+  --color-paper-white: #ffffff;
+  --color-ghost-gray: #c0c0c0;
 
   /* Typography */
-  --font-editorial-new: 'Editorial New', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-canopee: 'Canopee', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-domaine-display: 'Domaine Display', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-germgoth: 'Germgoth', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans-serif: 'sans-serif', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-instrument-serif: 'Instrument Serif', ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-dm-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-geist: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-system-ui: 'system-ui', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sf-pro-display-regular: 'SF Pro Display Regular', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Typography — Scale */
-  --text-caption: 14px;
-  --leading-caption: 1.18;
-  --tracking-caption: -0.27px;
-  --text-body-sm: 16px;
-  --leading-body-sm: 1.27;
-  --tracking-body-sm: -0.16px;
-  --text-subheading: 22px;
-  --leading-subheading: 1.18;
-  --tracking-subheading: -0.55px;
+  --text-caption: 10px;
+  --leading-caption: 1.4;
+  --tracking-caption: 0.21px;
+  --text-body: 17px;
+  --leading-body: 1.4;
+  --tracking-body: 0px;
+  --text-subheading: 20px;
+  --leading-subheading: 1.2;
+  --tracking-subheading: -0.2px;
   --text-heading-sm: 32px;
-  --leading-heading-sm: 1.11;
-  --tracking-heading-sm: -0.96px;
-  --text-heading: 65px;
-  --leading-heading: 0.91;
-  --tracking-heading: -2.08px;
-  --text-heading-lg: 122px;
-  --leading-heading-lg: 0.79;
-  --tracking-heading-lg: -4.88px;
-  --text-display: 446px;
-  --leading-display: 0.73;
-  --tracking-display: -22.3px;
+  --leading-heading-sm: 1.1;
+  --tracking-heading-sm: 0.26px;
+  --text-heading: 48px;
+  --leading-heading: 1.1;
+  --tracking-heading: -1.44px;
+  --text-heading-lg: 72px;
+  --leading-heading-lg: 1;
+  --tracking-heading-lg: -2.16px;
+  --text-display: 96px;
+  --leading-display: 0.9;
+  --tracking-display: -3.84px;
 
   /* Spacing */
-  --spacing-4: 4px;
-  --spacing-7: 7px;
+  --spacing-5: 5px;
+  --spacing-6: 6px;
+  --spacing-8: 8px;
+  --spacing-9: 9px;
   --spacing-10: 10px;
+  --spacing-11: 11px;
   --spacing-12: 12px;
   --spacing-14: 14px;
-  --spacing-17: 17px;
-  --spacing-22: 22px;
-  --spacing-28: 28px;
-  --spacing-29: 29px;
-  --spacing-36: 36px;
-  --spacing-43: 43px;
-  --spacing-58: 58px;
-  --spacing-65: 65px;
-  --spacing-115: 115px;
+  --spacing-16: 16px;
+  --spacing-18: 18px;
+  --spacing-19: 19px;
+  --spacing-20: 20px;
+  --spacing-24: 24px;
+  --spacing-32: 32px;
+  --spacing-40: 40px;
+  --spacing-72: 72px;
 
   /* Border Radius */
-  --radius-sm: 2.88px;
-  --radius-lg: 7.2px;
-  --radius-xl: 11.52px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 18px;
+  --radius-3xl: 24px;
+  --radius-3xl-2: 40px;
+  --radius-full: 52px;
+  --radius-full-2: 56px;
+  --radius-full-3: 60px;
+  --radius-full-4: 100px;
+  --radius-full-5: 900px;
+  --radius-full-6: 100000px;
 
   /* Shadows */
-  --shadow-sm: rgba(29, 29, 27, 0.2) -4px 4px 6px 0px;
-  --shadow-sm-2: rgba(29, 29, 27, 0.2) -5px 3px 6px 0px;
+  --shadow-subtle: rgba(0, 0, 0, 0.7) 3px 3px 2px 0px inset, rgba(255, 255, 255, 0.25) 3px 2px 2px 0px;
+  --shadow-sm: rgba(0, 0, 0, 0.25) 0px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px, rgba(0, 0, 0, 0.5) 1px 1px 1px 0px inset, rgba(0, 0, 0, 0.7) 2px 2px 12px 0px inset;
+  --shadow-subtle-2: rgba(0, 0, 0, 0.63) 0px 0px 0px 1px;
+  --shadow-md: rgb(14, 93, 102) 6px 6px 10px 0px inset, rgba(255, 255, 255, 0.2) 4px 4px 4px 0px, rgba(255, 255, 255, 0.25) 1px 1px 2px 0px;
 }
 ```

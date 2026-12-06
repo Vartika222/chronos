@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ApiError, isTerminal, useCancel, useExecution } from '../api'
 import { AttemptTimeline } from '../components/AttemptTimeline'
-import { Banner, ErrorNote, Json, Plate, Section, StatusMark } from '../components/common'
-import { STREET } from '../components/plates'
+import { Banner, ErrorNote, Json, Section, StatusMark } from '../components/common'
 import { DagView } from '../components/DagView'
 import { HistoryLog } from '../components/HistoryLog'
+import { TapeDeck } from '../components/TapeDeck'
 import { statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
 
@@ -17,12 +17,9 @@ export function ExecutionDetail({ id }: { id: string }) {
     return (
       <>
         <Banner title="Not found" />
-        <div className="plate-row">
-          <p className="note">
-            No execution has id <code>{id}</code>. <a className="link" href="#/executions">Back to executions</a>
-          </p>
-          <Plate {...STREET} />
-        </div>
+        <p className="note">
+          No execution has id <code>{id}</code>. <a className="link" href="#/executions">Back to executions</a>
+        </p>
       </>
     )
   if (!x)
@@ -57,7 +54,7 @@ export function ExecutionDetail({ id }: { id: string }) {
         </div>
       </Banner>
 
-      {x.error && <p className={statusInfo(x.status).tone === 'ember' ? 'note note-error' : 'note'}>{x.error}</p>}
+      {x.error && <p className={statusInfo(x.status).tone === 'alert' ? 'note note-error' : 'note'}>{x.error}</p>}
       {exec.error && <ErrorNote error={exec.error} what="the latest state" />}
 
       <Section title="Graph" aside={!isTerminal(x.status) && <span className="live">Live</span>}>
@@ -68,6 +65,12 @@ export function ExecutionDetail({ id }: { id: string }) {
         ) : (
           <div className="dag" />
         )}
+      </Section>
+
+      <Section title="Replay" aside={<span className="muted">History and worker claims, frame by frame</span>}>
+        <div className="replay">
+          <TapeDeck key={x.id} id={x.id} />
+        </div>
       </Section>
 
       <Section title="Attempts" aside={<Legend />}>

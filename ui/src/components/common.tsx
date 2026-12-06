@@ -44,19 +44,6 @@ export function ErrorNote({ error, what }: { error: unknown; what: string }) {
   )
 }
 
-/** A captioned engraving, printed onto the page (multiply blend, so its white paper becomes parchment). */
-export function Plate({ src, alt, title, credit, className }: { src: string; alt: string; title: string; credit: string; className?: string }) {
-  return (
-    <figure className={className ? `plate ${className}` : 'plate'}>
-      <img src={src} alt={alt} loading="lazy" decoding="async" />
-      <figcaption>
-        <span className="plate-title">{title}</span>
-        <span className="plate-credit">{credit}</span>
-      </figcaption>
-    </figure>
-  )
-}
-
 export const Json = ({ value }: { value: unknown }) => (
   <pre className="json">{value === null || value === undefined ? 'null' : JSON.stringify(value, null, 2)}</pre>
 )

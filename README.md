@@ -37,9 +37,9 @@ npm --prefix ui ci && npm --prefix ui run build
 go run ./cmd/chronos-server
 ```
 
-- **Front page:** the last day as a broadsheet edition: a headline led by failures, the day's numbers as a sentence, latest failures, what is running now, live workers, and counts per status for the last 24 hours and all time.
+- **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
 - **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
-- **Execution detail:** the workflow DAG with each step's live status, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
+- **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
 
 If the server has `CHRONOS_API_KEY`, the console asks for it on the first 401 and keeps it in the browser's `localStorage`.
