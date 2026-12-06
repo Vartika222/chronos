@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useCounts, useExecutions, useWorkers } from '../api'
 import { ErrorNote, StatusMark, shortId } from '../components/common'
+import { Marquee } from '../components/Marquee'
 import { TapeDeck } from '../components/TapeDeck'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
@@ -40,6 +41,92 @@ export function lede(day: Record<string, number>, runningNow: number, liveWorker
   )
 }
 
+// How Chronos records, told beside the deck while the scroll scrubs its tape.
+const CHAPTERS = [
+  {
+    title: 'Every change is written down',
+    body: 'Each state change commits in one transaction with its history event. Nothing in Chronos happens off the record, so the history is the execution.',
+    fact: 'one transaction · one event',
+  },
+  {
+    title: 'Workers claim, then hold a lease',
+    body: 'A worker long-polls its queue and claims a step with SKIP LOCKED. It holds a 30-second lease and a fencing token, and heartbeats to keep them.',
+    fact: 'lease 30 s · a new token per claim',
+  },
+  {
+    title: 'When a worker dies, its lease runs out',
+    body: 'The sweeper finds the expired lease, writes LEASE_EXPIRED and schedules the step again for any worker. A late result from the old worker carries a stale token and is refused.',
+    fact: 'at least once · late results refused',
+  },
+  {
+    title: 'So any run can be replayed',
+    body: 'Scrub the tape to any moment and see the graph exactly as the engine saw it. A running execution keeps recording at the end of the tape.',
+    fact: 'history · claims · retries',
+  },
+]
+
+const BAND = ['Every step runs at least once', 'Leases expire in thirty seconds', 'Late results are refused', 'History is the execution', 'Replay any run']
+const EVENTS = ['workflow started', 'step scheduled', 'claimed', 'heartbeat', 'lease expired', 'attempt failed', 'retry scheduled', 'step completed', 'workflow completed', 'cancelled']
+
+// Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
+const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
+
+/** Pins the hero and turns scroll progress through it into chapter fades, a looping deck path and a tape position. */
+function useScrollStory() {
+  const ref = useRef<HTMLElement>(null)
+  const [drive, setDrive] = useState<number | null>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const mq = typeof matchMedia === 'function' ? matchMedia(STILL) : null
+    let raf = 0
+    const update = () => {
+      raf = 0
+      const chapters = el.querySelectorAll<HTMLElement>('.chapter')
+      if (!mq || mq.matches) {
+        chapters.forEach((c) => c.removeAttribute('style'))
+        el.removeAttribute('style')
+        setDrive(null)
+        return
+      }
+      const r = el.getBoundingClientRect()
+      const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)))
+      const last = chapters.length - 1
+      chapters.forEach((c, i) => {
+        const d = p * last - i
+        const off = Math.max(0, Math.abs(d) - 0.22) // each chapter holds still and sharp around its point
+        const o = Math.max(0, 1 - off * 2.6)
+        c.style.opacity = o.toFixed(3)
+        c.style.transform = `translate3d(0, ${(-Math.sign(d) * off * 110).toFixed(1)}px, 0)`
+        c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
+        c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
+      })
+      const a = p * Math.PI * 2
+      el.style.setProperty('--rx', `${(6 - 4 * p + Math.sin(a * 2) * 4).toFixed(2)}deg`)
+      el.style.setProperty('--ry', `${(-9 + Math.sin(a) * 18).toFixed(2)}deg`)
+      el.style.setProperty('--rz', `${(Math.sin(a) * -3).toFixed(2)}deg`)
+      el.style.setProperty('--tx', `${(Math.sin(a) * 34).toFixed(1)}px`)
+      el.style.setProperty('--ty', `${((1 - Math.cos(a)) * -16).toFixed(1)}px`)
+      el.style.setProperty('--sx', Math.sin(a).toFixed(3))
+      el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
+      const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
+      setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
+    }
+    const on = () => (raf ||= requestAnimationFrame(update))
+    update()
+    addEventListener('scroll', on, { passive: true })
+    addEventListener('resize', on)
+    mq?.addEventListener('change', on)
+    return () => {
+      cancelAnimationFrame(raf)
+      removeEventListener('scroll', on)
+      removeEventListener('resize', on)
+      mq?.removeEventListener('change', on)
+    }
+  }, [])
+  return { ref, drive }
+}
+
 export function FrontPage() {
   const now = useNow()
   const minute = Math.floor(now / 60_000) * 60_000 // keeps the query key stable for a minute
@@ -59,24 +146,35 @@ export function FrontPage() {
   const rows = [...EXEC_FILTERS, ...(all.data?.TIMED_OUT ? ['TIMED_OUT' as const] : [])]
   const err = day.error ?? all.error ?? failed.error ?? running.error ?? workers.error ?? recent.error
   const tapeId = picked ?? recent.data?.[0]?.id
+  const story = useScrollStory()
 
   return (
     <div className="front">
-      <section className="hero" aria-labelledby="h-hero">
+      <section className="scrolly" ref={story.ref} aria-labelledby="h-hero">
+        <div className="scrolly-pin">
         <div className="ghost" aria-hidden="true">Chronos</div>
-        <div className="hero-text">
+        <div className="scrolly-text">
+        <div className="chapter chapter-hero">
           <h1 id="h-hero">{day.data && all.data ? headline(day.data, runningNow) : 'Reading the ledger…'}</h1>
           {day.data && workers.data && <p className="hero-lede">{lede(day.data, runningNow, live.length)}</p>}
           <div className="hero-cta">
             <a className="pill" href="#/executions">Open executions</a>
             <a className="btn" href="#/workers">Workers</a>
           </div>
-          <p className="hero-meta">Updated {clock(new Date(now).toISOString())} · refreshed every 2 s</p>
+          <p className="hero-meta">Updated {clock(new Date(now).toISOString())} · refreshed every 2 s · scroll to scrub the tape</p>
+        </div>
+        {CHAPTERS.map((c) => (
+          <div className="chapter" key={c.title}>
+            <h2>{c.title}</h2>
+            <p>{c.body}</p>
+            <p className="chapter-fact">{c.fact}</p>
+          </div>
+        ))}
         </div>
 
         <div className="hero-device">
           {tapeId ? (
-            <TapeDeck key={tapeId} id={tapeId} autoplay />
+            <TapeDeck key={tapeId} id={tapeId} autoplay drive={story.drive} />
           ) : (
             <p className="note">{recent.data ? 'No executions yet, so there is no tape to play. Start one with go run ./examples/order -start 5.' : 'Loading tapes…'}</p>
           )}
@@ -93,7 +191,14 @@ export function FrontPage() {
           )}
           {tapeId && <a className="link" href={`#/executions/${tapeId}`}>Open this execution</a>}
         </div>
+        </div>
       </section>
+
+      <div className="bands">
+        <Marquee className="marquee-serif" items={BAND} speed={1.1} />
+        <Marquee className="marquee-mono" items={EVENTS} speed={-0.7} />
+      </div>
+
 
       {err && <ErrorNote error={err} what="the front page" />}
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { isTerminal, useExecution, type WorkflowStep } from '../api'
 import { pause, stateAt, tape, type Frame } from '../replay'
 import { statusInfo } from '../status'
@@ -20,7 +20,7 @@ export const describe = (f: Frame) =>
  * The history tape deck: replays an execution's recorded history (plus worker claims) frame by frame,
  * lighting the graph as it goes. A running execution records: at the end of the tape it follows new events live.
  */
-export function TapeDeck({ id, autoplay = false }: { id: string; autoplay?: boolean }) {
+export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; autoplay?: boolean; drive?: number | null }) {
   const { exec, workflow, attempts, history } = useExecution(id)
   const frames = useMemo(() => tape(history.data ?? [], attempts.data ?? []), [history.data, attempts.data])
   const n = frames.length
@@ -38,6 +38,15 @@ export function TapeDeck({ id, autoplay = false }: { id: string; autoplay?: bool
     }
   }, [n, autoplay])
 
+  // Driven (the front page's scroll scrubs the tape): drive is a fraction of the tape, 0 to 1.
+  useEffect(() => {
+    if (drive == null || !n) return
+    started.current = true
+    setPlaying(false)
+    const at = Math.round(drive * n)
+    setCursor(at >= n ? null : at)
+  }, [drive, n])
+
   useEffect(() => {
     if (!playing) return
     if (pos >= n) {
@@ -51,7 +60,7 @@ export function TapeDeck({ id, autoplay = false }: { id: string; autoplay?: bool
 
   const x = exec.data
   const recording = !!x && !isTerminal(x.status) && cursor === null
-  const mode = playing ? 'Playing' : recording ? 'Recording' : pos >= n ? 'End of tape' : 'Paused'
+  const mode = drive != null ? 'Scrubbing' : playing ? 'Playing' : recording ? 'Recording' : pos >= n ? 'End of tape' : 'Paused'
   const frame = pos > 0 ? frames[pos - 1] : undefined
   const st = stateAt(frames, pos)
   const seek = (v: number) => {
@@ -70,7 +79,11 @@ export function TapeDeck({ id, autoplay = false }: { id: string; autoplay?: bool
   const loadError = exec.error ?? history.error ?? attempts.error
 
   return (
+    <div className="deck-stage" onPointerMove={tilt} onPointerLeave={untilt}>
+    <div className="deck-floor" aria-hidden="true" />
     <div className="deck" role="group" aria-label="History tape deck">
+      {EDGES.map((z) => <div key={z} className="deck-edge" style={{ '--z': z } as CSSProperties} aria-hidden="true" />)}
+      <div className="deck-sheen" aria-hidden="true" />
       <svg className="deck-stamp" viewBox="0 0 120 120" aria-hidden="true">
         <path d={scallop(60, 60, 56, 50, 20)} />
         <text x="60" y="54" className="deck-stamp-small">RECORDED BY</text>
@@ -129,7 +142,25 @@ export function TapeDeck({ id, autoplay = false }: { id: string; autoplay?: bool
         />
       </div>
     </div>
+    </div>
   )
+}
+
+// The body's thickness: stacked slices behind the face.
+const EDGES = [1, 2, 3, 4, 5, 6, 7]
+
+const canTilt = () => typeof matchMedia === 'function' && matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches
+
+/** Leans the deck toward the pointer (CSS variables only, no re-render). */
+function tilt(e: PointerEvent<HTMLDivElement>) {
+  if (!canTilt()) return
+  const r = e.currentTarget.getBoundingClientRect()
+  e.currentTarget.style.setProperty('--px', (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3))
+  e.currentTarget.style.setProperty('--py', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3))
+}
+function untilt(e: PointerEvent<HTMLDivElement>) {
+  e.currentTarget.style.removeProperty('--px')
+  e.currentTarget.style.removeProperty('--py')
 }
 
 function Icon({ d }: { d: string }) {

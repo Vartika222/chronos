@@ -252,21 +252,43 @@ tr[data-silent] td { color: var(--muted); }
 
 /* Front page */
 .front { position: relative; }
-.hero {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 64px; align-items: center;
-  padding: 56px 0 120px;
+
+/* The scroll story: the first screen pins while chapters pass and the deck loops and scrubs (FrontPage useScrollStory) */
+.scrolly { position: relative; height: 480vh; }
+.scrolly-pin {
+  position: sticky; top: 0; height: 100vh; min-height: 640px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 72px; align-items: center;
 }
 .ghost {
-  position: absolute; left: 50%; bottom: -0.32em; transform: translateX(-50%); z-index: 0; pointer-events: none; user-select: none;
+  position: absolute; left: 50%; bottom: 1vh; transform: translateX(calc(-50% + var(--ghost, 0%))); z-index: 0; pointer-events: none; user-select: none;
   font: italic clamp(180px, 30vw, 400px)/1 var(--serif); letter-spacing: -0.04em; white-space: nowrap;
   color: rgb(209, 209, 209); opacity: 0.07; /* at this opacity the spec's grey-to-white fade is invisible, so a flat grey */
 }
-.hero-text, .hero-device { position: relative; z-index: 1; }
-.hero h1 { font: italic clamp(48px, 6.2vw, 88px)/0.98 var(--serif); letter-spacing: -0.035em; text-wrap: balance; max-width: 11ch; }
+.scrolly-text { position: relative; z-index: 1; display: grid; align-items: center; }
+.chapter { grid-area: 1 / 1; will-change: opacity, transform, filter; }
+.chapter:not(.chapter-hero) { opacity: 0; pointer-events: none; }
+.chapter h1 { font: italic clamp(48px, 6.2vw, 88px)/0.98 var(--serif); letter-spacing: -0.035em; text-wrap: balance; max-width: 11ch; }
+.chapter h2 { font: italic clamp(44px, 5vw, 76px)/1 var(--serif); letter-spacing: -0.03em; text-wrap: balance; max-width: 12ch; }
+.chapter p { margin: 24px 0 0; max-width: 42ch; color: var(--muted); }
+.chapter .chapter-fact { margin-top: 20px; font: 12px/1.4 var(--mono); letter-spacing: 0.04em; color: var(--cyan); }
 .hero-lede { margin: 28px 0 0; max-width: 46ch; color: var(--muted); }
 .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
-.hero-meta { margin: 28px 0 0; font: 11px var(--mono); letter-spacing: 0.02em; color: var(--muted); }
-.hero-device { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; justify-items: start; }
+.chapter .hero-meta { margin: 28px 0 0; font: 11px var(--mono); letter-spacing: 0.02em; color: var(--muted); }
+.hero-device { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; justify-items: start; }
+
+/* Endless text bands, full bleed */
+.bands {
+  display: grid; gap: 18px; width: 100vw; margin: 24px 0 96px calc(50% - 50vw); padding: 30px 0;
+  border-block: 1px solid var(--rule);
+}
+.marquee { overflow: hidden; white-space: nowrap; }
+.marquee-track { display: inline-flex; will-change: transform; }
+.marquee span { display: inline-flex; align-items: center; }
+.marquee i { flex: none; border-radius: 50%; background: var(--slate); }
+.marquee-serif { font: italic clamp(48px, 7vw, 96px)/1.08 var(--serif); letter-spacing: -0.03em; }
+.marquee-serif i { width: 0.14em; height: 0.14em; margin: 0 0.5em; background: var(--steel); }
+.marquee-mono { font: 13px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.marquee-mono i { width: 4px; height: 4px; margin: 0 22px; }
 .tapes { display: flex; flex-wrap: wrap; gap: 8px; }
 .tapes button {
   display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer;
@@ -297,12 +319,38 @@ tr[data-silent] td { color: var(--muted); }
 .plain:hover .status { text-decoration: underline; text-decoration-color: var(--cyan); }
 
 /* The tape deck: a physical object on the void, the one place with weight */
+.deck-stage { position: relative; width: min(100%, 470px); perspective: 1300px; perspective-origin: 50% 40%; }
+/* Turned by --rx/--ry/--rz/--tx/--ty (the front page's scroll) plus --px/--py (the pointer); defaults give a resting lean */
 .deck {
-  position: relative; width: min(100%, 470px); padding: 18px; background: var(--paper); color: var(--void); border-radius: 40px;
-  box-shadow: rgba(0, 0, 0, 0.25) 0 4px 4px, rgba(255, 255, 255, 0.25) 1px 1px 2px,
-    rgba(0, 0, 0, 0.5) 1px 1px 1px inset, rgba(0, 0, 0, 0.35) 2px 2px 12px inset;
+  position: relative; padding: 18px; background: var(--paper); color: var(--void); border-radius: 40px;
+  transform-style: preserve-3d;
+  transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0)
+    rotateX(calc(var(--rx, 6deg) - var(--py, 0) * 8deg)) rotateY(calc(var(--ry, -9deg) + var(--px, 0) * 12deg)) rotateZ(var(--rz, 0deg));
+  transition: transform 0.7s var(--ease);
+  box-shadow: rgba(0, 0, 0, 0.5) 1px 1px 1px inset, rgba(0, 0, 0, 0.3) 2px 2px 12px inset, rgba(255, 255, 255, 0.9) -1px -1px 1px inset;
 }
-.deck-stamp { position: absolute; z-index: 2; top: -56px; right: -34px; width: 104px; height: 104px; transform: rotate(-9deg); filter: drop-shadow(rgba(0, 0, 0, 0.45) 2px 3px 3px); }
+.deck-edge { /* the body's thickness: seven slices stacked behind the face */
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: hsl(0 0% calc(84% - var(--z) * 5%));
+  transform: translateZ(calc(var(--z) * -2.6px));
+}
+.deck-sheen { /* glare that slides across the glass as the deck turns */
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; transform: translateZ(16px);
+  background: linear-gradient(112deg, transparent 38%, rgba(255, 255, 255, 0.2) 47%, rgba(255, 255, 255, 0.05) 52%, transparent 60%) no-repeat;
+  background-size: 260% 100%;
+  background-position: calc(50% - (var(--px, 0) + var(--sx, 0)) * 45%) 0;
+  transition: background-position 0.7s var(--ease);
+}
+.deck-floor { /* the light the deck throws on the floor */
+  position: absolute; left: 6%; right: 6%; bottom: -46px; height: 56px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.11), transparent);
+  filter: blur(6px);
+  transform: translateX(calc(var(--tx, 0px) * 0.6 - (var(--px, 0) + var(--sx, 0)) * 18px));
+  transition: transform 0.7s var(--ease);
+}
+.deck-face, .deck-controls { position: relative; transform: translateZ(2px); }
+.deck-controls { transform: translateZ(9px); }
+.deck-stamp { position: absolute; z-index: 2; top: -56px; right: -34px; width: 104px; height: 104px; transform: translateZ(48px) rotate(-9deg); filter: drop-shadow(rgba(0, 0, 0, 0.45) 4px 8px 6px); }
 .deck-stamp path { fill: #1a3a4a; }
 .deck-stamp text { fill: var(--paper); font-family: var(--mono); text-anchor: middle; }
 .deck-stamp-small { font-size: 9px; letter-spacing: 0.06em; }
@@ -395,8 +443,12 @@ tr[data-silent] td { color: var(--muted); }
 .key-form .btn-primary { justify-self: start; }
 
 @media (max-width: 960px) {
-  .hero { grid-template-columns: minmax(0, 1fr); gap: 72px; padding-bottom: 96px; }
-  .hero h1 { max-width: 14ch; }
+  .scrolly-pin { grid-template-columns: minmax(0, 1fr); gap: 56px; }
+  .scrolly-text { display: contents; }
+  .chapter-hero { order: 0; }
+  .hero-device { order: 1; }
+  .chapter:not(.chapter-hero) { order: 2; }
+  .chapter h1 { max-width: 14ch; }
   .band { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .ledger { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .split { grid-template-columns: minmax(0, 1fr); }
@@ -418,6 +470,14 @@ tr[data-silent] td { color: var(--muted); }
   .gantt-axis { margin-left: 92px; }
   .gantt-row { grid-template-columns: 92px minmax(0, 1fr); }
 }
+/* Still mode (narrow screens, reduced motion): the story is plain stacked text; FrontPage drives nothing */
+@media (max-width: 960px), (prefers-reduced-motion: reduce) {
+  .scrolly { height: auto; }
+  .scrolly-pin { position: relative; height: auto; min-height: 0; padding: 48px 0 96px; align-items: start; }
+  .scrolly-text { gap: 72px; align-content: start; }
+  .chapter, .chapter:not(.chapter-hero) { grid-area: auto; opacity: 1; pointer-events: auto; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .hero-device { position: sticky; top: 48px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
