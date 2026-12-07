@@ -20,15 +20,8 @@ export const describe = (f: Frame) =>
  * The history tape deck: replays an execution's recorded history (plus worker claims) frame by frame,
  * lighting the graph as it goes. A running execution records: at the end of the tape it follows new events live.
  */
-export type DeckStatus = { mode: string; pos: number; n: number }
-
-/**
- * flat: just the panel, no CSS body or pointer tilt (the front page puts the 3D boombox above it instead).
- * onStatus: told the mode and tape position whenever they change, for the boombox's screen.
- */
-export function TapeDeck({ id, autoplay = false, drive = null, flat = false, onStatus }: {
-  id: string; autoplay?: boolean; drive?: number | null; flat?: boolean; onStatus?: (s: DeckStatus) => void
-}) {
+/** flat: just the panel, no CSS body or pointer tilt (on the front page, Deck3D gives it a real 3D body instead). */
+export function TapeDeck({ id, autoplay = false, drive = null, flat = false }: { id: string; autoplay?: boolean; drive?: number | null; flat?: boolean }) {
   const { exec, workflow, attempts, history } = useExecution(id)
   const frames = useMemo(() => tape(history.data ?? [], attempts.data ?? []), [history.data, attempts.data])
   const n = frames.length
@@ -85,7 +78,6 @@ export function TapeDeck({ id, autoplay = false, drive = null, flat = false, onS
     }
   }
   const loadError = exec.error ?? history.error ?? attempts.error
-  useEffect(() => onStatus?.({ mode, pos, n }), [onStatus, mode, pos, n])
 
   const body = (
     <div className={flat ? 'deck deck-flat' : 'deck'} role="group" aria-label="History tape deck">

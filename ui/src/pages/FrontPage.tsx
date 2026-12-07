@@ -1,13 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useCounts, useExecutions, useWorkers } from '../api'
 import { ErrorNote, StatusMark, shortId } from '../components/common'
-import { TapeDeck, type DeckStatus } from '../components/TapeDeck'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
 import { ago, clock, duration, useNow } from '../time'
 
 // three.js is large: only the front page loads it, and only after the rest of the page.
-const Boombox = lazy(() => import('../components/Boombox'))
+const Deck3D = lazy(() => import('../components/Deck3D'))
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const SILENT_MS = 60_000 // same rule as the Workers page
@@ -70,7 +69,7 @@ const CHAPTERS = [
 // Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
 const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 
-/** Pins the hero and turns scroll progress through it into chapter fades, the boombox's turn (progress, 0 to 1) and a tape position. */
+/** Pins the hero and turns scroll progress through it into chapter fades, the deck's sway (progress, 0 to 1) and a tape position. */
 function useScrollStory() {
   const ref = useRef<HTMLElement>(null)
   const [drive, setDrive] = useState<number | null>(null)
@@ -132,7 +131,6 @@ export function FrontPage() {
   const recent = useExecutions('', '', 6)
   const workers = useWorkers()
   const [picked, setPicked] = useState<string | null>(null)
-  const [deckStatus, setDeckStatus] = useState<DeckStatus>()
 
   const runningNow = all.data?.RUNNING ?? 0
   const live = (workers.data ?? [])
@@ -170,12 +168,9 @@ export function FrontPage() {
 
         <div className="hero-device">
           {tapeId ? (
-            <>
-              <Suspense fallback={<div className="boombox" />}>
-                <Boombox progress={story.progress} status={deckStatus} />
-              </Suspense>
-              <TapeDeck key={tapeId} id={tapeId} autoplay drive={story.drive} flat onStatus={setDeckStatus} />
-            </>
+            <Suspense fallback={<div className="deck3d" />}>
+              <Deck3D key={tapeId} id={tapeId} drive={story.drive} progress={story.progress} />
+            </Suspense>
           ) : (
             <p className="note">{recent.data ? 'No executions yet, so there is no tape to play. Start one with go run ./examples/order -start 5.' : 'Loading tapes…'}</p>
           )}

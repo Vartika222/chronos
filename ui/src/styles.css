@@ -469,9 +469,8 @@ tr[data-silent] td { color: var(--muted); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* The front page's recorder: a 3D boombox (Boombox.tsx) resting on the flat deck panel */
-.boombox {
-  position: relative; z-index: 1; width: calc(100% + 160px); height: clamp(260px, 44vh, 440px); margin: -40px -80px -20px;
-  background: radial-gradient(closest-side, rgba(25, 208, 232, 0.10), transparent 70%); /* a cyan halo so the black body reads on the void */
-}
-.deck-flat { transform: none; transition: none; width: 100%; }
+/* The front page's recorder: the deck with a real 3D body (Deck3D.tsx); the flat panel sits on its lit front face */
+.deck3d { position: relative; z-index: 1; width: calc(100% + 160px); height: 630px; margin: -60px -80px -40px; }
+.deck3d .deck-flat { background: transparent; box-shadow: none; }
+.deck-flat { transform: none; transform-style: flat; transition: none; width: 100%; }
+.deck-flat .deck-face, .deck-flat .deck-controls { transform: none; } /* their CSS-3D lift paints off-position inside drei's projected layer */
