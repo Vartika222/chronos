@@ -20,7 +20,15 @@ export const describe = (f: Frame) =>
  * The history tape deck: replays an execution's recorded history (plus worker claims) frame by frame,
  * lighting the graph as it goes. A running execution records: at the end of the tape it follows new events live.
  */
-export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; autoplay?: boolean; drive?: number | null }) {
+export type DeckStatus = { mode: string; pos: number; n: number }
+
+/**
+ * flat: just the panel, no CSS body or pointer tilt (the front page puts the 3D boombox above it instead).
+ * onStatus: told the mode and tape position whenever they change, for the boombox's screen.
+ */
+export function TapeDeck({ id, autoplay = false, drive = null, flat = false, onStatus }: {
+  id: string; autoplay?: boolean; drive?: number | null; flat?: boolean; onStatus?: (s: DeckStatus) => void
+}) {
   const { exec, workflow, attempts, history } = useExecution(id)
   const frames = useMemo(() => tape(history.data ?? [], attempts.data ?? []), [history.data, attempts.data])
   const n = frames.length
@@ -77,18 +85,21 @@ export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; a
     }
   }
   const loadError = exec.error ?? history.error ?? attempts.error
+  useEffect(() => onStatus?.({ mode, pos, n }), [onStatus, mode, pos, n])
 
-  return (
-    <div className="deck-stage" onPointerMove={tilt} onPointerLeave={untilt}>
-    <div className="deck-floor" aria-hidden="true" />
-    <div className="deck" role="group" aria-label="History tape deck">
-      {EDGES.map((z) => <div key={z} className="deck-edge" style={{ '--z': z } as CSSProperties} aria-hidden="true" />)}
-      <div className="deck-sheen" aria-hidden="true" />
-      <svg className="deck-stamp" viewBox="0 0 120 120" aria-hidden="true">
-        <path d={scallop(60, 60, 56, 50, 20)} />
-        <text x="60" y="54" className="deck-stamp-small">RECORDED BY</text>
-        <text x="60" y="76" className="deck-stamp-big">CHRONOS</text>
-      </svg>
+  const body = (
+    <div className={flat ? 'deck deck-flat' : 'deck'} role="group" aria-label="History tape deck">
+      {!flat && (
+        <>
+          {EDGES.map((z) => <div key={z} className="deck-slice" style={{ '--z': z } as CSSProperties} aria-hidden="true" />)}
+          <div className="deck-sheen" aria-hidden="true" />
+          <svg className="deck-stamp" viewBox="0 0 120 120" aria-hidden="true">
+            <path d={scallop(60, 60, 56, 50, 20)} />
+            <text x="60" y="54" className="deck-stamp-small">RECORDED BY</text>
+            <text x="60" y="76" className="deck-stamp-big">CHRONOS</text>
+          </svg>
+        </>
+      )}
       <div className="deck-face">
         <div className="deck-grille" aria-hidden="true" />
         <div className="deck-screen">
@@ -142,6 +153,12 @@ export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; a
         />
       </div>
     </div>
+  )
+  if (flat) return body
+  return (
+    <div className="deck-stage" onPointerMove={tilt} onPointerLeave={untilt}>
+      <div className="deck-floor" aria-hidden="true" />
+      {body}
     </div>
   )
 }

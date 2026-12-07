@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useCounts, useExecutions, useWorkers } from '../api'
 import { ErrorNote, StatusMark, shortId } from '../components/common'
-import { Marquee } from '../components/Marquee'
-import { TapeDeck } from '../components/TapeDeck'
+import { TapeDeck, type DeckStatus } from '../components/TapeDeck'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
 import { ago, clock, duration, useNow } from '../time'
+
+// three.js is large: only the front page loads it, and only after the rest of the page.
+const Boombox = lazy(() => import('../components/Boombox'))
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const SILENT_MS = 60_000 // same rule as the Workers page
@@ -65,16 +67,14 @@ const CHAPTERS = [
   },
 ]
 
-const BAND = ['Every step runs at least once', 'Leases expire in thirty seconds', 'Late results are refused', 'History is the execution', 'Replay any run']
-const EVENTS = ['workflow started', 'step scheduled', 'claimed', 'heartbeat', 'lease expired', 'attempt failed', 'retry scheduled', 'step completed', 'workflow completed', 'cancelled']
-
 // Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
 const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 
-/** Pins the hero and turns scroll progress through it into chapter fades, a looping deck path and a tape position. */
+/** Pins the hero and turns scroll progress through it into chapter fades, the boombox's turn (progress, 0 to 1) and a tape position. */
 function useScrollStory() {
   const ref = useRef<HTMLElement>(null)
   const [drive, setDrive] = useState<number | null>(null)
+  const progress = useRef(0)
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -86,6 +86,7 @@ function useScrollStory() {
       if (!mq || mq.matches) {
         chapters.forEach((c) => c.removeAttribute('style'))
         el.removeAttribute('style')
+        progress.current = 0
         setDrive(null)
         return
       }
@@ -101,13 +102,7 @@ function useScrollStory() {
         c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
         c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
       })
-      const a = p * Math.PI * 2
-      el.style.setProperty('--rx', `${(6 - 4 * p + Math.sin(a * 2) * 4).toFixed(2)}deg`)
-      el.style.setProperty('--ry', `${(-9 + Math.sin(a) * 18).toFixed(2)}deg`)
-      el.style.setProperty('--rz', `${(Math.sin(a) * -3).toFixed(2)}deg`)
-      el.style.setProperty('--tx', `${(Math.sin(a) * 34).toFixed(1)}px`)
-      el.style.setProperty('--ty', `${((1 - Math.cos(a)) * -16).toFixed(1)}px`)
-      el.style.setProperty('--sx', Math.sin(a).toFixed(3))
+      progress.current = p
       el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
       setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
@@ -124,7 +119,7 @@ function useScrollStory() {
       mq?.removeEventListener('change', on)
     }
   }, [])
-  return { ref, drive }
+  return { ref, drive, progress }
 }
 
 export function FrontPage() {
@@ -137,6 +132,7 @@ export function FrontPage() {
   const recent = useExecutions('', '', 6)
   const workers = useWorkers()
   const [picked, setPicked] = useState<string | null>(null)
+  const [deckStatus, setDeckStatus] = useState<DeckStatus>()
 
   const runningNow = all.data?.RUNNING ?? 0
   const live = (workers.data ?? [])
@@ -174,7 +170,12 @@ export function FrontPage() {
 
         <div className="hero-device">
           {tapeId ? (
-            <TapeDeck key={tapeId} id={tapeId} autoplay drive={story.drive} />
+            <>
+              <Suspense fallback={<div className="boombox" />}>
+                <Boombox progress={story.progress} status={deckStatus} />
+              </Suspense>
+              <TapeDeck key={tapeId} id={tapeId} autoplay drive={story.drive} flat onStatus={setDeckStatus} />
+            </>
           ) : (
             <p className="note">{recent.data ? 'No executions yet, so there is no tape to play. Start one with go run ./examples/order -start 5.' : 'Loading tapes…'}</p>
           )}
@@ -193,12 +194,6 @@ export function FrontPage() {
         </div>
         </div>
       </section>
-
-      <div className="bands">
-        <Marquee className="marquee-serif" items={BAND} speed={1.1} />
-        <Marquee className="marquee-mono" items={EVENTS} speed={-0.7} />
-      </div>
-
 
       {err && <ErrorNote error={err} what="the front page" />}
 
