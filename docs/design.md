@@ -56,7 +56,7 @@ Long-running business processes (refunds, onboarding, payments, AI agent runs) a
 | Idempotency | Every attempt carries a stable key (`execution:step:logical-attempt`) workers pass to external calls |
 | Timers | Persistent; fire within 1 s of due time after normal operation; survive restarts |
 | Signals | `POST /signals` delivers external events (approval, webhook) to a waiting workflow |
-| Compensation | Each step may declare an undo step; on failure, completed steps are compensated in reverse order |
+| Compensation | Each step may declare an undo handler; on failure or timeout, every step that started is compensated, newest first ([ADR 0005](adr/0005-saga-compensates-started-steps.md)) |
 | Observability | Event history per execution; metrics (queue depth, lease expiries, latency); traces |
 | API safety | Mutating endpoints accept an `Idempotency-Key` header |
 
@@ -167,7 +167,7 @@ RETURNING id, fencing_token, payload;
 
 **6. Signals.** `POST /executions/{id}/signals` stores the signal and, in the same transaction, wakes any step waiting for that name. A signal that arrives before the wait is buffered.
 
-**7. Compensation (Saga).** A step may declare `compensate: <step>`. When a workflow fails permanently, the coordinator schedules the compensations of completed steps in reverse order, as ordinary tasks with their own retries and idempotency keys.
+**7. Compensation (Saga).** A step may declare `compensate: <handler>`. When a workflow fails or times out, the coordinator schedules the compensations of every step that started (completed or not: at-least-once means an unreported step may have had its effect), newest first, one at a time, as ordinary tasks with their step's retries and idempotency key ([ADR 0005](adr/0005-saga-compensates-started-steps.md)).
 
 ### Failure model
 
@@ -192,7 +192,7 @@ RETURNING id, fencing_token, payload;
 | GET | `/v1/executions/{id}` | Status, step states, output |
 | GET | `/v1/executions/{id}/history` | Ordered event history |
 | POST | `/v1/executions/{id}/signals` | Deliver an external signal |
-| POST | `/v1/executions/{id}/cancel` | Cancel (runs compensations if configured) |
+| POST | `/v1/executions/{id}/cancel` | Cancel (stops without compensating; ADR 0005) |
 | POST | `/v1/executions/{id}/retry` | Retry a failed execution from the failed step |
 | POST | `/v1/tasks/poll` | Worker long-poll; returns a task + lease + fencing token |
 | POST | `/v1/tasks/{id}/heartbeat` | Extend lease (rejected if token is stale) |

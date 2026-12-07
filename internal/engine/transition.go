@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"chronos/spec"
@@ -16,7 +17,8 @@ import (
 //
 //  1. lock what is being changed, execution row first, then task, timer or signal rows (the lock order in engine.go);
 //     a leasedTask lock also checks the caller's fencing token (ErrStaleToken);
-//  2. reject the change if the execution is no longer RUNNING (ErrConflict);
+//  2. reject the change if the execution is no longer RUNNING (ErrConflict), except that while it is
+//     COMPENSATING its compensation tasks may still change;
 //  3. run change, which writes its own status updates and history events;
 //  4. advance: schedule steps whose dependencies are now complete, or complete the workflow;
 //  5. commit, then wake idle pollers for the tasks made ready (after commit: ADR 0003).
@@ -32,14 +34,14 @@ func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx
 			return err
 		}
 		x.now = now
-		if x.status != "RUNNING" {
+		if x.status != "RUNNING" && (x.status != "COMPENSATING" || t == nil || t.compensates == "") {
 			return fmt.Errorf("%w: execution is %s", ErrConflict, x.status)
 		}
 		if err := change(tx, x, t); err != nil {
 			return err
 		}
 		if x.status != "RUNNING" {
-			return nil // the change ended the workflow; nothing left to schedule
+			return nil // the change ended the workflow (or is compensating it); nothing left to schedule
 		}
 		return e.advance(ctx, tx, x)
 	})
@@ -149,9 +151,10 @@ type taskRow struct {
 	status, stepID        string
 	worker                string
 	attempts              int
-	expired               bool // lease ran out (no heartbeat)
-	timedOut              bool // attempt passed the step's timeout_ms
-	step                  *spec.Step
+	expired               bool       // lease ran out (no heartbeat)
+	timedOut              bool       // attempt passed the step's timeout_ms
+	compensates           string     // for a compensation task: the step it undoes
+	step                  *spec.Step // for a compensation task: the step it undoes
 }
 
 // lockTask locks a task's execution, then the task (see lock order in engine.go).
@@ -178,6 +181,11 @@ func (e *Engine) lockTask(ctx context.Context, tx pgx.Tx, taskID int64, now any)
 	if err != nil {
 		return nil, nil, err
 	}
-	t.step = x.wf.Step(t.stepID)
+	if orig, ok := strings.CutSuffix(t.stepID, spec.CompensationSuffix); ok {
+		t.compensates = orig
+		t.step = x.wf.Step(orig)
+	} else {
+		t.step = x.wf.Step(t.stepID)
+	}
 	return x, t, nil
 }

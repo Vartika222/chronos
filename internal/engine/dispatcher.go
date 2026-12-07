@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"chronos/spec"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,9 +22,10 @@ type Task struct {
 	Queue          string                     `json:"queue"`
 	Activity       string                     `json:"activity"`
 	Attempt        int                        `json:"attempt"`
-	IdempotencyKey string                     `json:"idempotency_key"` // stable across retries of this step
-	Input          json.RawMessage            `json:"input"`           // the workflow's input
-	Results        map[string]json.RawMessage `json:"results"`         // outputs of completed steps
+	IdempotencyKey string                     `json:"idempotency_key"`       // stable across retries of this step; a compensation gets its step's key
+	Compensates    string                     `json:"compensates,omitempty"` // set on a compensation task: the step to undo
+	Input          json.RawMessage            `json:"input"`                 // the workflow's input
+	Results        map[string]json.RawMessage `json:"results"`               // outputs of completed steps
 	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`
 }
 
@@ -128,8 +131,13 @@ func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*
 	if err != nil {
 		return nil, err
 	}
-	t.Activity = wf.Step(t.StepID).ActivityName()
-	t.IdempotencyKey = t.ExecutionID + ":" + t.StepID
+	if orig, ok := strings.CutSuffix(t.StepID, spec.CompensationSuffix); ok {
+		t.Compensates, t.Activity = orig, wf.Step(orig).Compensate
+		t.IdempotencyKey = t.ExecutionID + ":" + orig // so the undo can find what the step did (e.g. refund that charge)
+	} else {
+		t.Activity = wf.Step(t.StepID).ActivityName()
+		t.IdempotencyKey = t.ExecutionID + ":" + t.StepID
+	}
 	return t, nil
 }
 

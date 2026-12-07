@@ -13,7 +13,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 3 Distributed dispatch | Done | `SKIP LOCKED` claims, per-queue long-poll wake-ups, priorities, Go SDK; ~1,000 tasks/s and p95 14 ms measured ([benchmarks](docs/benchmarks.md)) |
 | 4 Leases and fencing | Done | [chaos/kill_worker.sh](chaos/kill_worker.sh): SIGKILL a worker mid-run across two servers, invariants checked in SQL |
 | 5 Retries, timers, signals | Done | A 24 h timer on a test clock survives a restart and fires once with two servers racing ([phase5_test.go](internal/engine/phase5_test.go)); signals (buffered, deduplicated), workflow deadlines and step timeouts (`TIMED_OUT`); [ADR 0004](docs/adr/0004-clock.md) |
-| 6–12 | Not started (web UI started early, on its own branch) | |
+| 6 Side-effect safety | Done | 40 orders against the [demo payment service](examples/payment) while workers die mid-charge, report twice and report late: every completed order is charged once, every failed one is refunded or voided ([saga_test.go](internal/engine/saga_test.go)); Saga compensation ([ADR 0005](docs/adr/0005-saga-compensates-started-steps.md)); API `Idempotency-Key`; runs keep the workflow version they started on |
+| 7–12 | Not started (web UI started early, on its own branch) | |
 
 ## Run it
 
@@ -66,17 +67,22 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `db/migrations` | goose SQL migrations, applied on startup under an advisory lock |
 | `sdk/go/chronos` | Go client and worker SDK |
 | `examples/order` | 5-step order workflow with a parallel branch |
+| `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
 ## Step types
 
 | Type | Spec | What it does |
 | --- | --- | --- |
-| `activity` (default) | `queue`, optional `timeout_ms`, `retry`, `priority` | Run by a worker. `timeout_ms` caps one attempt (heartbeats don't extend it); a timed-out attempt is retried like a lost one |
+| `activity` (default) | `queue`, optional `timeout_ms`, `retry`, `priority`, `compensate` | Run by a worker. `timeout_ms` caps one attempt (heartbeats don't extend it); a timed-out attempt is retried like a lost one. `compensate` names the handler that undoes it (see Sagas) |
 | `timer` | `duration_ms` | Waits durably: a row in Postgres, fired by any server, exactly once |
 | `signal-wait` | `signal` | Waits for `POST /v1/executions/{id}/signals` with that name; the payload becomes the step's output. Signals that arrive early are buffered |
 
 Starting with `"timeout_ms"` in the body sets a workflow deadline: past it the execution ends as `TIMED_OUT` and its outstanding work is revoked.
+
+## Sagas
+
+If a workflow fails or times out, every step with a `compensate` handler that started is undone, newest first, before the execution ends: status `COMPENSATING`, then `FAILED` or `TIMED_OUT`. "Started" includes a step whose worker died before reporting, because its side effect may have happened. A compensation task carries `compensates` (the step) and that step's `idempotency_key`, is retried like its step, and if it gives up the rest still run and the execution ends `COMPENSATION_FAILED`. Cancel does not compensate. Handlers must cope with the original never having happened, or still being in flight: see the demo payment service's voided keys.
 
 ## Guarantees
 

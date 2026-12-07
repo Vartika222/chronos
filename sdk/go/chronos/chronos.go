@@ -150,7 +150,8 @@ type Task struct {
 	StepID         string                     `json:"step_id"`
 	Activity       string                     `json:"activity"`
 	Attempt        int                        `json:"attempt"`
-	IdempotencyKey string                     `json:"idempotency_key"` // pass to external calls; same on every retry of this step
+	IdempotencyKey string                     `json:"idempotency_key"`       // pass to external calls; same on every retry of this step
+	Compensates    string                     `json:"compensates,omitempty"` // on a compensation: the step to undo (IdempotencyKey is that step's key)
 	Input          json.RawMessage            `json:"input"`
 	Results        map[string]json.RawMessage `json:"results"`
 	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`

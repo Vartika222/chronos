@@ -11,3 +11,5 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 **Deadline**: a workflow-level timeout set at start. When it passes, the execution ends as `TIMED_OUT`. A step's `timeout_ms` is different: it caps one attempt, and the attempt is retried.
 
 **Clock**: where "now" comes from: Postgres `now()` in production, or a fake clock in tests (ADR 0004).
+
+**Compensation**: the undo of a step (a refund for a charge), named by the step's `compensate` field. When an execution fails or times out it becomes `COMPENSATING` and runs the compensation of every step that started, newest first, as ordinary tasks; then it ends `FAILED`/`TIMED_OUT`, or `COMPENSATION_FAILED` if one gave up (ADR 0005). Lives in `internal/engine/compensation.go`.

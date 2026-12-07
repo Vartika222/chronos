@@ -229,7 +229,13 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "", x.now)
 		b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`, t.stepExecID, out, t.attempts)
 		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker}, x.now)
-		return tx.SendBatch(ctx, b).Close()
+		if err := tx.SendBatch(ctx, b).Close(); err != nil {
+			return err
+		}
+		if t.compensates != "" {
+			return compensateNext(ctx, tx, x)
+		}
+		return nil
 	})
 }
 
@@ -296,11 +302,19 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 	if err := appendEvent(ctx, tx, x, "STEP_FAILED", map[string]any{"step_id": t.stepID, "attempts": t.attempts}); err != nil {
 		return err
 	}
+	if t.compensates != "" { // a compensation gave up: run the rest, then flag the execution
+		if _, err := tx.Exec(ctx, `UPDATE workflow_execution SET end_status = 'COMPENSATION_FAILED' WHERE id = $1`, x.id); err != nil {
+			return err
+		}
+		return compensateNext(ctx, tx, x)
+	}
 	return endWorkflow(ctx, tx, x, "FAILED", fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))
 }
 
 // endWorkflow moves a running execution to a terminal status (FAILED, CANCELLED, TIMED_OUT) and
 // revokes all its outstanding work: open attempts, live tasks, waiting steps and pending timers.
+// A FAILED or TIMED_OUT execution with started steps to undo goes to COMPENSATING first
+// (compensation.go) and reaches status once its compensations have run.
 func endWorkflow(ctx context.Context, tx pgx.Tx, x *execution, status, msg string) error {
 	b := &pgx.Batch{}
 	b.Queue(`UPDATE workflow_execution SET status = $2, error = $3 WHERE id = $1`, x.id, status, msg)
@@ -314,6 +328,22 @@ func endWorkflow(ctx context.Context, tx pgx.Tx, x *execution, status, msg strin
 		return err
 	}
 	x.status = status // so the transition knows not to advance
+	if status == "FAILED" || status == "TIMED_OUT" {
+		s, err := nextCompensation(ctx, tx, x)
+		if err != nil {
+			return err
+		}
+		if s != nil {
+			if _, err := tx.Exec(ctx, `UPDATE workflow_execution SET status = 'COMPENSATING', end_status = $2 WHERE id = $1`, x.id, status); err != nil {
+				return err
+			}
+			x.status = "COMPENSATING"
+			if err := appendEvent(ctx, tx, x, "WORKFLOW_COMPENSATING", map[string]any{"reason": msg, "then": status}); err != nil {
+				return err
+			}
+			return scheduleCompensation(ctx, tx, x, s)
+		}
+	}
 	return appendEvent(ctx, tx, x, "WORKFLOW_"+status, map[string]any{"reason": msg})
 }
 

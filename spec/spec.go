@@ -33,7 +33,11 @@ type Step struct {
 	TimeoutMS  int64        `json:"timeout_ms,omitempty"`  // activity: cap on one attempt; heartbeats don't extend it (0 = none)
 	DurationMS int64        `json:"duration_ms,omitempty"` // timer: how long to wait
 	Signal     string       `json:"signal,omitempty"`      // signal-wait: the signal name
+	Compensate string       `json:"compensate,omitempty"`  // activity: handler that undoes it if the workflow fails or times out
 }
+
+// CompensationSuffix marks a compensation's step id ("charge" + ":compensate"); ':' never appears in a step id.
+const CompensationSuffix = ":compensate"
 
 // Kind is the step's type, with the default filled in.
 func (s *Step) Kind() string {
@@ -79,6 +83,9 @@ func (w *Workflow) Validate() error {
 			if s.TimeoutMS < 0 {
 				return fmt.Errorf("step %q: timeout_ms must not be negative", s.ID)
 			}
+			if s.Compensate != "" && !idRe.MatchString(s.Compensate) {
+				return fmt.Errorf("step %q: compensate must match %s", s.ID, idRe)
+			}
 		case Timer:
 			if s.DurationMS <= 0 {
 				return fmt.Errorf("step %q: timer needs a positive duration_ms", s.ID)
@@ -89,6 +96,9 @@ func (w *Workflow) Validate() error {
 			}
 		default:
 			return fmt.Errorf("step %q: unsupported type %q", s.ID, s.Type)
+		}
+		if s.Compensate != "" && s.Kind() != Activity {
+			return fmt.Errorf("step %q: only activity steps can have compensate", s.ID)
 		}
 		if s.Priority < math.MinInt32 || s.Priority > math.MaxInt32 {
 			return fmt.Errorf("step %q: priority must fit in 32 bits", s.ID)

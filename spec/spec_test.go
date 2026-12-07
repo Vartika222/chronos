@@ -25,6 +25,9 @@ func TestValidate(t *testing.T) {
 		{"signal ok", []Step{{ID: "a", Type: SignalWait, Signal: "approval"}}, ""},
 		{"signal without name", []Step{{ID: "a", Type: SignalWait}}, "signal"},
 		{"unknown type", []Step{{ID: "a", Type: "choice", Queue: "q"}}, "unsupported"},
+		{"compensate ok", []Step{{ID: "a", Queue: "q", Compensate: "undo-a"}}, ""},
+		{"bad compensate", []Step{{ID: "a", Queue: "q", Compensate: "un do"}}, "compensate"},
+		{"compensate on timer", []Step{{ID: "a", Type: Timer, DurationMS: 1, Compensate: "x"}}, "only activity"},
 		{"priority overflow", []Step{{ID: "a", Queue: "q", Priority: 1 << 31}}, "priority"},
 		{"empty", nil, "no steps"},
 	}
