@@ -275,6 +275,23 @@ tr[data-silent] td { color: var(--muted); }
 .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
 .chapter .hero-meta { margin: 28px 0 0; font: 11px var(--mono); letter-spacing: 0.02em; color: var(--muted); }
 .hero-device { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; justify-items: start; }
+.hero-device > :not(.deck3d) { opacity: calc(1 - var(--away, 0) * 1.6); } /* the tape picker stays behind as the deck travels */
+.hero-device[data-away] > :not(.deck3d) { pointer-events: none; }
+
+/* Wide screens with motion: the deck travels to the centre and the chapters alternate sides around it,
+   each set flush against the deck (left ones right-aligned). FrontPage reads --travel to know it has room. */
+@media (min-width: 1200px) and (prefers-reduced-motion: no-preference) {
+  .scrolly-pin { --travel: 1; }
+  .scrolly-text { grid-area: 1 / 1 / 2 / 3; height: 100%; }
+  .hero-device { grid-area: 1 / 2; will-change: transform; }
+  .chapter-hero { justify-self: start; width: calc(100% - 470px - 72px); }
+  .chapter[data-side] { width: calc((100% - 470px) / 2 - 64px); }
+  .chapter[data-side='left'] { justify-self: start; text-align: right; }
+  .chapter[data-side='right'] { justify-self: end; text-align: left; }
+  .chapter[data-side] h2 { font-size: clamp(36px, 3.2vw, 52px); max-width: none; }
+  .chapter[data-side] p { max-width: 34ch; }
+  .chapter[data-side='left'] p { margin-left: auto; }
+}
 
 .tapes { display: flex; flex-wrap: wrap; gap: 8px; }
 .tapes button {

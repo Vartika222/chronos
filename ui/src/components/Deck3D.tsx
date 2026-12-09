@@ -29,8 +29,8 @@ function Rig() {
   return null
 }
 
-function Body({ w, h, progress, portal, children }: {
-  w: number; h: number; progress: RefObject<number>; portal: RefObject<HTMLDivElement | null>; children: React.ReactNode
+function Body({ w, h, look, portal, children }: {
+  w: number; h: number; look: RefObject<number>; portal: RefObject<HTMLDivElement | null>; children: React.ReactNode
 }) {
   const group = useRef<Group>(null)
   const pointer = useRef({ x: 0, y: 0 })
@@ -48,16 +48,16 @@ function Body({ w, h, progress, portal, children }: {
   }, [])
 
   const calm = media('(prefers-reduced-motion: reduce)')
-  const rest = media('(max-width: 960px)') ? -0.08 : -0.24 // narrow screens: a smaller turn, so the near edge stays on screen
+  const turn = media('(max-width: 960px)') ? 0.08 : 0.24 // narrow screens: a smaller turn, so the near edge stays on screen
   useFrame((_, dt) => {
     const g = group.current
     if (!g) return
-    const a = (progress.current ?? 0) * Math.PI * 2 // one sway out and back over the scroll story; the face never turns away
+    const l = look.current ?? -1 // which side of the page is speaking: the deck turns its face toward it, never away
     const { x: px, y: py } = pointer.current
     const k = calm ? 1000 : 3
-    g.rotation.y = MathUtils.damp(g.rotation.y, rest + Math.sin(a) * 0.34 + px * 0.2, k, dt)
-    g.rotation.x = MathUtils.damp(g.rotation.x, 0.1 + Math.sin(a * 2) * 0.07 + py * 0.1, k, dt)
-    g.rotation.z = MathUtils.damp(g.rotation.z, Math.sin(a) * -0.035, k, dt)
+    g.rotation.y = MathUtils.damp(g.rotation.y, l * turn + px * 0.2, k, dt)
+    g.rotation.x = MathUtils.damp(g.rotation.x, 0.1 + (1 - Math.abs(l)) * 0.08 + py * 0.1, k, dt) // dips mid-turn
+    g.rotation.z = MathUtils.damp(g.rotation.z, l * 0.025, k, dt)
   })
 
   return (
@@ -85,9 +85,9 @@ function Body({ w, h, progress, portal, children }: {
 
 /**
  * The front page's recorder: the tape deck as one solid object (a lit white body with a handle and feet,
- * the deck's own controls on its face). It sways as the scroll story passes and leans toward the pointer.
+ * the deck's own controls on its face). It turns toward whichever side of the story is speaking and leans toward the pointer.
  */
-export default function Deck3D({ id, drive, progress }: { id: string; drive: number | null; progress: RefObject<number> }) {
+export default function Deck3D({ id, drive, look }: { id: string; drive: number | null; look: RefObject<number> }) {
   const qc = useQueryClient()
   const box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(MAX_W)
@@ -132,7 +132,7 @@ export default function Deck3D({ id, drive, progress }: { id: string; drive: num
           <Lightformer form="rect" intensity={2} position={[5, 0, 2]} rotation-y={-Math.PI / 2} scale={[12, 1.4, 1]} />
         </Environment>
         <group scale={1 / U}>
-          <Body w={w} h={h} progress={progress} portal={box}>
+          <Body w={w} h={h} look={look} portal={box}>
             <QueryClientProvider client={qc}>
               <div ref={setFaceEl} style={{ width: w }}>
                 <TapeDeck id={id} autoplay drive={drive} flat />

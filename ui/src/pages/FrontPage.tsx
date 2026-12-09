@@ -69,39 +69,64 @@ const CHAPTERS = [
 // Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
 const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 
-/** Pins the hero and turns scroll progress through it into chapter fades, the deck's sway (progress, 0 to 1) and a tape position. */
+const ease = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k) }
+
+/**
+ * Pins the hero and turns scroll progress through it into the story: chapters fade in on alternating sides,
+ * the deck travels from the right column to the centre (wide screens), turns to face whichever side is speaking
+ * (look: -1 left, +1 right) and its tape scrubs.
+ */
 function useScrollStory() {
   const ref = useRef<HTMLElement>(null)
   const [drive, setDrive] = useState<number | null>(null)
-  const progress = useRef(0)
+  const look = useRef(-1)
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const mq = typeof matchMedia === 'function' ? matchMedia(STILL) : null
     let raf = 0
+    let moved = { x: 0, y: 0 } // the device's current travel, taken off when measuring where it rests
     const update = () => {
       raf = 0
       const chapters = el.querySelectorAll<HTMLElement>('.chapter')
+      const device = el.querySelector<HTMLElement>('.hero-device')
       if (!mq || mq.matches) {
         chapters.forEach((c) => c.removeAttribute('style'))
         el.removeAttribute('style')
-        progress.current = 0
+        device?.removeAttribute('style')
+        moved = { x: 0, y: 0 }
+        look.current = -1
         setDrive(null)
         return
       }
       const r = el.getBoundingClientRect()
       const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)))
       const last = chapters.length - 1
+      const pin = el.querySelector<HTMLElement>('.scrolly-pin')!
+      const travel = getComputedStyle(pin).getPropertyValue('--travel').trim() === '1' // set by CSS where both sides have room
       chapters.forEach((c, i) => {
         const d = p * last - i
         const off = Math.max(0, Math.abs(d) - 0.22) // each chapter holds still and sharp around its point
         const o = Math.max(0, 1 - off * 2.6)
+        const side = travel && c.dataset.side === 'right' ? 1 : -1 // each drifts in from, and out to, its own edge
         c.style.opacity = o.toFixed(3)
-        c.style.transform = `translate3d(0, ${(-Math.sign(d) * off * 110).toFixed(1)}px, 0)`
+        c.style.transform = `translate3d(${(travel ? side * off * 90 : 0).toFixed(1)}px, ${(-Math.sign(d) * off * (travel ? 50 : 110)).toFixed(1)}px, 0)`
         c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
         c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
       })
-      progress.current = p
+      if (device) {
+        const t = travel ? ease((p - 0.02) / 0.18) : 0 // over to the centre while the hero gives way to chapter one
+        const deck = device.querySelector('.deck3d') ?? device
+        const b = deck.getBoundingClientRect(), pr = pin.getBoundingClientRect()
+        const dx = pr.left + pr.width / 2 - (b.left + b.width / 2 - moved.x)
+        const dy = pr.top + pr.height / 2 - (b.top + b.height / 2 - moved.y)
+        moved = { x: dx * t, y: dy * t }
+        device.style.transform = t ? `translate3d(${moved.x.toFixed(1)}px, ${moved.y.toFixed(1)}px, 0)` : ''
+        device.style.setProperty('--away', t.toFixed(3))
+        device.toggleAttribute('data-away', t > 0.4)
+      }
+      // Chapters alternate sides (hero left, one right, two left...), so the deck turns to face each in turn.
+      look.current = travel ? -Math.cos(p * last * Math.PI) : -1
       el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
       setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
@@ -118,7 +143,7 @@ function useScrollStory() {
       mq?.removeEventListener('change', on)
     }
   }, [])
-  return { ref, drive, progress }
+  return { ref, drive, look }
 }
 
 export function FrontPage() {
@@ -157,8 +182,8 @@ export function FrontPage() {
           </div>
           <p className="hero-meta">Updated {clock(new Date(now).toISOString())} · refreshed every 2 s · scroll to scrub the tape</p>
         </div>
-        {CHAPTERS.map((c) => (
-          <div className="chapter" key={c.title}>
+        {CHAPTERS.map((c, i) => (
+          <div className="chapter" key={c.title} data-side={i % 2 ? 'left' : 'right'}>
             <h2>{c.title}</h2>
             <p>{c.body}</p>
             <p className="chapter-fact">{c.fact}</p>
@@ -169,7 +194,7 @@ export function FrontPage() {
         <div className="hero-device">
           {tapeId ? (
             <Suspense fallback={<div className="deck3d" />}>
-              <Deck3D key={tapeId} id={tapeId} drive={story.drive} progress={story.progress} />
+              <Deck3D key={tapeId} id={tapeId} drive={story.drive} look={story.look} />
             </Suspense>
           ) : (
             <p className="note">{recent.data ? 'No executions yet, so there is no tape to play. Start one with go run ./examples/order -start 5.' : 'Loading tapes…'}</p>
