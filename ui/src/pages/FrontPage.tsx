@@ -72,9 +72,9 @@ const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 const ease = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k) }
 
 /**
- * Pins the hero and turns scroll progress through it into the story: chapters fade in on alternating sides,
- * the deck travels from the right column to the centre (wide screens), turns to face whichever side is speaking
- * (look: -1 left, +1 right) and its tape scrubs.
+ * Pins the hero and turns scroll progress through it into the story: on wide screens the deck crosses from the
+ * right column to the left and the chapters follow on the right, the deck turning to face the text
+ * (look: -1 left, +1 right); chapters fade through, and the tape scrubs.
  */
 function useScrollStory() {
   const ref = useRef<HTMLElement>(null)
@@ -108,25 +108,23 @@ function useScrollStory() {
         const d = p * last - i
         const off = Math.max(0, Math.abs(d) - 0.22) // each chapter holds still and sharp around its point
         const o = Math.max(0, 1 - off * 2.6)
-        const side = travel && c.dataset.side === 'right' ? 1 : -1 // each drifts in from, and out to, its own edge
         c.style.opacity = o.toFixed(3)
-        c.style.transform = `translate3d(${(travel ? side * off * 90 : 0).toFixed(1)}px, ${(-Math.sign(d) * off * (travel ? 50 : 110)).toFixed(1)}px, 0)`
+        c.style.transform = `translate3d(${(travel && i ? off * 90 : 0).toFixed(1)}px, ${(-Math.sign(d) * off * (travel ? 50 : 110)).toFixed(1)}px, 0)`
         c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
         c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
       })
       if (device) {
-        const t = travel ? ease((p - 0.02) / 0.18) : 0 // over to the centre while the hero gives way to chapter one
+        const t = travel ? ease((p - 0.02) / 0.12) : 0 // across to the left column while the hero gives way to chapter one
         const deck = device.querySelector('.deck3d') ?? device
         const b = deck.getBoundingClientRect(), pr = pin.getBoundingClientRect()
-        const dx = pr.left + pr.width / 2 - (b.left + b.width / 2 - moved.x)
-        const dy = pr.top + pr.height / 2 - (b.top + b.height / 2 - moved.y)
+        const dx = pr.left - (device.getBoundingClientRect().left - moved.x) // the device column, mirrored
+        const dy = pr.top + pr.height / 2 - (b.top + b.height / 2 - moved.y) // and centred, the picker below it having faded
         moved = { x: dx * t, y: dy * t }
         device.style.transform = t ? `translate3d(${moved.x.toFixed(1)}px, ${moved.y.toFixed(1)}px, 0)` : ''
         device.style.setProperty('--away', t.toFixed(3))
         device.toggleAttribute('data-away', t > 0.4)
       }
-      // Chapters alternate sides (hero left, one right, two left...), so the deck turns to face each in turn.
-      look.current = travel ? -Math.cos(p * last * Math.PI) : -1
+      look.current = travel ? -1 + 2 * ease((p - 0.02) / 0.12) : -1 // faces the hero on the left, then the chapters on the right
       el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
       setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
@@ -182,8 +180,8 @@ export function FrontPage() {
           </div>
           <p className="hero-meta">Updated {clock(new Date(now).toISOString())} · refreshed every 2 s · scroll to scrub the tape</p>
         </div>
-        {CHAPTERS.map((c, i) => (
-          <div className="chapter" key={c.title} data-side={i % 2 ? 'left' : 'right'}>
+        {CHAPTERS.map((c) => (
+          <div className="chapter" key={c.title}>
             <h2>{c.title}</h2>
             <p>{c.body}</p>
             <p className="chapter-fact">{c.fact}</p>
