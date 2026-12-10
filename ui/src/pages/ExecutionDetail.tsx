@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, isTerminal, useCancel, useExecution } from '../api'
+import { ApiError, cancellable, isTerminal, useCancel, useExecution } from '../api'
 import { AttemptTimeline } from '../components/AttemptTimeline'
 import { Banner, ErrorNote, Json, Section, StatusMark } from '../components/common'
 import { DagView } from '../components/DagView'
@@ -31,6 +31,7 @@ export function ExecutionDetail({ id }: { id: string }) {
     )
 
   const end = isTerminal(x.status) ? Date.parse(x.updated_at) : now
+  const then = history.data?.findLast((e) => e.type === 'WORKFLOW_COMPENSATING')?.data?.then as string | undefined
   return (
     <>
       <Banner
@@ -49,12 +50,18 @@ export function ExecutionDetail({ id }: { id: string }) {
           <div><dt>Updated</dt><dd>{ago(x.updated_at, now)}</dd></div>
         </dl>
         <div className="actions">
-          <CancelButton id={x.id} disabled={isTerminal(x.status)} />
+          <CancelButton id={x.id} disabled={!cancellable(x.status)} why={x.status === 'COMPENSATING' ? 'An execution cannot be cancelled while it is compensating' : undefined} />
           {/* phase 5: <SignalButton id={x.id} /> opens a name + JSON payload form and sends an Idempotency-Key */}
         </div>
       </Banner>
 
-      {x.error && <p className={statusInfo(x.status).tone === 'alert' ? 'note note-error' : 'note'}>{x.error}</p>}
+      {x.status === 'COMPENSATING' && (
+        <p className="note">Undoing its started steps, newest first. When that finishes it ends as {statusInfo(then ?? 'FAILED').label.toLowerCase()}.</p>
+      )}
+      {x.status === 'COMPENSATION_FAILED' && (
+        <p className="note note-error">An undo step gave up. The remaining undo steps still ran, so check this execution’s effects by hand.</p>
+      )}
+      {x.error && <p className={['alert', 'critical'].includes(statusInfo(x.status).tone) ? 'note note-error' : 'note'}>{x.error}</p>}
       {exec.error && <ErrorNote error={exec.error} what="the latest state" />}
 
       <Section title="Graph" aside={!isTerminal(x.status) && <span className="live">Live</span>}>
@@ -110,7 +117,7 @@ function Legend() {
 }
 
 /** Two-step cancel: the first press arms it for a few seconds, the second sends it. */
-function CancelButton({ id, disabled }: { id: string; disabled: boolean }) {
+function CancelButton({ id, disabled, why }: { id: string; disabled: boolean; why?: string }) {
   const cancel = useCancel(id)
   const [armed, setArmed] = useState(false)
   useEffect(() => {
@@ -124,6 +131,7 @@ function CancelButton({ id, disabled }: { id: string; disabled: boolean }) {
         type="button"
         className={armed ? 'btn btn-danger' : 'btn'}
         disabled={disabled || cancel.isPending}
+        title={why}
         onClick={() => {
           if (!armed) return setArmed(true)
           setArmed(false)

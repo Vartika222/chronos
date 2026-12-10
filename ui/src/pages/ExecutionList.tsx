@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useExecutions } from '../api'
+import { isTerminal, useExecutions } from '../api'
 import { Banner, ErrorNote, StatusMark, shortId } from '../components/common'
 import { listHref } from '../route'
 import { EXEC_FILTERS, statusInfo } from '../status'
@@ -89,7 +89,7 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
               </tr>
             )}
             {data?.map((x) => {
-              const end = x.status === 'RUNNING' ? now : Date.parse(x.updated_at)
+              const end = isTerminal(x.status) ? Date.parse(x.updated_at) : now
               return (
                 <tr
                   key={x.id}

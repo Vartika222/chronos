@@ -1,4 +1,5 @@
 import type { Attempt, HistoryEvent } from './api'
+import { undoOf } from './status'
 
 /** One moment on the tape: a history event, or a worker claiming a step (claims live in attempts, not history). */
 export interface Frame {
@@ -8,6 +9,7 @@ export interface Frame {
   attempt?: number
   worker?: string
   error?: string
+  then?: string // WORKFLOW_COMPENSATING: the status the run ends with once undone
 }
 
 const str = (v: unknown) => (v == null || v === '' ? undefined : String(v))
@@ -20,7 +22,8 @@ export function tape(history: HistoryEvent[], attempts: Attempt[]): Frame[] {
     step: str(e.data?.step_id),
     attempt: e.data?.attempt == null ? undefined : Number(e.data.attempt),
     worker: str(e.data?.worker_id),
-    error: str(e.data?.error),
+    error: str(e.data?.error) ?? str(e.data?.reason),
+    then: str(e.data?.then),
   }))
   for (const a of attempts)
     frames.push({ at: Date.parse(a.started_at), type: 'ATTEMPT_STARTED', step: a.step_id, attempt: a.attempt, worker: a.worker_id })
@@ -41,10 +44,11 @@ export function stateAt(frames: Frame[], n: number): { workflow: string; steps: 
       case 'ATTEMPT_FAILED':
       case 'LEASE_EXPIRED': if (s) steps[s] = 'RETRYING'; break
       case 'STEP_FAILED': if (s) steps[s] = 'FAILED'; break
-      case 'STEP_TIMED_OUT': if (s) steps[s] = 'TIMED_OUT'; break // phase 5
+      case 'STEP_TIMED_OUT': if (s) steps[s] = 'TIMED_OUT'; break
+      case 'COMPENSATION_SCHEDULED': if (s) steps[undoOf(s)] = 'QUEUED'; break
       default:
         if (f.type.startsWith('WORKFLOW_')) {
-          workflow = f.type.slice('WORKFLOW_'.length) // COMPLETED | FAILED | CANCELLED | TIMED_OUT
+          workflow = f.type.slice('WORKFLOW_'.length) // COMPLETED | FAILED | CANCELLED | TIMED_OUT | COMPENSATING | COMPENSATION_FAILED
           if (workflow !== 'COMPLETED')
             for (const k in steps) if (steps[k] === 'QUEUED' || steps[k] === 'RUNNING' || steps[k] === 'RETRYING') steps[k] = 'CANCELLED'
         }

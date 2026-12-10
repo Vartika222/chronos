@@ -14,11 +14,12 @@ const SILENT_MS = 60_000 // same rule as the Workers page
 const num = (n: number) => n.toLocaleString()
 const plural = (n: number, word: string) => `${num(n)} ${word}${n === 1 ? '' : 's'}`
 const sum = (c: Record<string, number>) => Object.values(c).reduce((a, b) => a + b, 0)
-const failures = (c: Record<string, number>) => (c.FAILED ?? 0) + (c.TIMED_OUT ?? 0)
+const failures = (c: Record<string, number>) => (c.FAILED ?? 0) + (c.TIMED_OUT ?? 0) + (c.COMPENSATION_FAILED ?? 0)
 
 /** The headline: the most important fact about the last day. */
 export function headline(day: Record<string, number>, runningNow: number): string {
   const failed = failures(day)
+  if (day.COMPENSATION_FAILED) return `${plural(day.COMPENSATION_FAILED, 'execution')} could not be fully undone`
   if (failed > 0) return `${plural(failed, 'execution')} failed in the last day`
   if (runningNow > 0) return `${num(runningNow)} running, nothing failed`
   if (sum(day) === 0) return 'A quiet day: nothing ran'
@@ -34,6 +35,7 @@ export function deck(day: Record<string, number>, liveWorkers: number): string {
 export function lede(day: Record<string, number>, runningNow: number, liveWorkers: number): string {
   const parts = [`${num(day.COMPLETED ?? 0)} completed`, `${num(day.FAILED ?? 0)} failed`]
   if (day.TIMED_OUT) parts.push(`${num(day.TIMED_OUT)} timed out`)
+  if (day.COMPENSATION_FAILED) parts.push(`${num(day.COMPENSATION_FAILED)} could not be fully undone`)
   parts.push(`${num(day.CANCELLED ?? 0)} ${day.CANCELLED === 1 ? 'was' : 'were'} cancelled`)
   const last = parts.pop()
   return (
@@ -167,7 +169,7 @@ export function FrontPage() {
     .filter((w) => now - Date.parse(w.last_heartbeat) <= SILENT_MS)
     .sort((a, b) => b.last_heartbeat.localeCompare(a.last_heartbeat))
   const silent = (workers.data?.length ?? 0) - live.length
-  const rows = [...EXEC_FILTERS, ...(all.data?.TIMED_OUT ? ['TIMED_OUT' as const] : [])]
+  const rows = EXEC_FILTERS
   const err = day.error ?? all.error ?? failed.error ?? running.error ?? workers.error ?? recent.error
   const tapeId = picked ?? recent.data?.[0]?.id
   const story = useScrollStory()

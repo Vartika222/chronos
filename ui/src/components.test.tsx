@@ -1,9 +1,10 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
-import type { Attempt } from './api'
+import { cancellable, isTerminal, type Attempt } from './api'
 import { AttemptTimeline } from './components/AttemptTimeline'
 import { layout } from './components/DagView'
-import { stepStatus } from './status'
+import { HistoryLog } from './components/HistoryLog'
+import { EXEC_FILTERS, statusInfo, stepStatus } from './status'
 
 afterEach(cleanup)
 
@@ -51,4 +52,43 @@ test('DAG layout puts each step one column after its deepest dependency', () => 
   expect([pos.a.x, pos.b.x, pos.d.x, pos.e.x]).toEqual([0, 236, 472, 708])
   expect(pos.b.x).toBe(pos.c.x)
   expect(pos.b.y).toBe(-pos.c.y) // siblings centred around the row
+})
+
+test('undo steps get their own timeline rows after the workflow steps, newest first', () => {
+  const undo: Attempt[] = [
+    ...attempts.slice(0, 2),
+    { step_id: 'charge:compensate', attempt: 1, worker_id: 'w2', started_at: t(35), ended_at: t(36), result: 'COMPLETED' },
+    { step_id: 'validate:compensate', attempt: 1, worker_id: 'w2', started_at: t(36), ended_at: t(37), result: 'FAILED', error: 'gave up' },
+  ]
+  render(<AttemptTimeline steps={steps} attempts={undo} from={t(0)} to={Date.parse(t(40))} />)
+  const labels = [...document.querySelectorAll('.gantt-label')].map((e) => e.textContent)
+  expect(labels).toEqual(['validate', 'charge', 'charge:compensate', 'validate:compensate'])
+})
+
+test('compensating is live and cannot be cancelled; compensation failed is final and critical', () => {
+  expect(isTerminal('COMPENSATING')).toBe(false)
+  expect(cancellable('COMPENSATING')).toBe(false)
+  expect(cancellable('RUNNING')).toBe(true)
+  expect(isTerminal('COMPENSATION_FAILED')).toBe(true)
+  expect(statusInfo('COMPENSATION_FAILED')).toMatchObject({ label: 'Compensation failed', tone: 'critical' })
+  expect(EXEC_FILTERS).toHaveLength(7)
+})
+
+test('history shows a compensation’s reason, its end status and the undo activity', () => {
+  render(
+    <HistoryLog
+      events={[
+        { seq: 6, type: 'WORKFLOW_COMPENSATING', data: { reason: 'step charge failed', then: 'TIMED_OUT' }, at: t(2) },
+        { seq: 7, type: 'COMPENSATION_SCHEDULED', data: { step_id: 'charge:compensate', activity: 'refund' }, at: t(2) },
+        { seq: 9, type: 'WORKFLOW_COMPENSATION_FAILED', data: { reason: 'undo of charge gave up' }, at: t(4) },
+      ]}
+    />,
+  )
+  const items = screen.getAllByRole('listitem')
+  expect(items[0].textContent).toContain('then timed out')
+  expect(items[0].textContent).toContain('step charge failed')
+  expect(items[0].dataset.undo).toBe('true')
+  expect(items[1].textContent).toContain('refund')
+  expect(items[2].dataset.bad).toBe('true')
+  expect(items[2].textContent).toContain('undo of charge gave up')
 })

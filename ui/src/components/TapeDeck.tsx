@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { isTerminal, useExecution, type WorkflowStep } from '../api'
 import { pause, stateAt, tape, type Frame } from '../replay'
-import { statusInfo } from '../status'
+import { statusInfo, undoOf } from '../status'
 import { duration } from '../time'
 import { shortId } from './common'
 import { layout } from './DagView'
@@ -12,7 +12,7 @@ const NODE_H = 40
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export const describe = (f: Frame) =>
-  [f.type === 'ATTEMPT_STARTED' ? 'claimed' : f.type.replaceAll('_', ' ').toLowerCase(), f.step, f.attempt && `attempt ${f.attempt}`, f.worker]
+  [f.type === 'ATTEMPT_STARTED' ? 'claimed' : f.type.replaceAll('_', ' ').toLowerCase(), f.step, f.attempt && `attempt ${f.attempt}`, f.worker, f.then && `then ${statusInfo(f.then).label.toLowerCase()}`]
     .filter(Boolean)
     .join(' · ')
 
@@ -205,7 +205,7 @@ function MiniGraph({ steps, states, frames, pos }: { steps: WorkflowStep[]; stat
   const status = (step: string) => states[step] ?? 'PENDING'
   return (
     <svg className="deck-graph" viewBox={`${minX} ${minY} ${w} ${h}`} role="img"
-      aria-label={steps.map((s) => `${s.id} ${statusInfo(status(s.id)).label}`).join(', ')}>
+      aria-label={steps.map((s) => `${s.id} ${statusInfo(status(s.id)).label}${states[undoOf(s.id)] ? `, undo ${statusInfo(states[undoOf(s.id)]).label}` : ''}`).join(', ')}>
       {steps.flatMap((s) =>
         (s.depends_on ?? []).map((d) => {
           const a = at[d], b = at[s.id]
@@ -216,11 +216,13 @@ function MiniGraph({ steps, states, frames, pos }: { steps: WorkflowStep[]; stat
       {steps.map((s) => {
         const p = at[s.id]
         const k = tries(s.id)
+        const undo = states[undoOf(s.id)] // its compensation step, once scheduled
         return (
-          <g key={s.id} className="deck-node" data-status={status(s.id)} transform={`translate(${p.x},${p.y})`}>
+          <g key={s.id} className="deck-node" data-status={status(s.id)} data-undo={undo} transform={`translate(${p.x},${p.y})`}>
             <rect width={NODE_W} height={NODE_H} rx={NODE_H / 2} />
             <text x={16} y={NODE_H / 2 + 7}>{s.id}</text>
-            {k > 1 && <text className="deck-tries" x={NODE_W - 14} y={NODE_H / 2 + 7}>×{k}</text>}
+            {k > 1 && <text className="deck-tries" x={NODE_W - (undo ? 40 : 14)} y={NODE_H / 2 + 7}>×{k}</text>}
+            {undo && <text className="deck-tries" x={NODE_W - 14} y={NODE_H / 2 + 7}>↺</text>}
           </g>
         )
       })}

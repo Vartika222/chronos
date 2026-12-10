@@ -1,7 +1,7 @@
 // Typed client for the Chronos REST API (internal/api/api.go).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-export type ExecStatus = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'TIMED_OUT'
+export type ExecStatus = 'RUNNING' | 'COMPENSATING' | 'COMPLETED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED' | 'COMPENSATION_FAILED'
 
 export interface ExecutionSummary {
   id: string
@@ -15,7 +15,7 @@ export interface ExecutionSummary {
 
 export interface StepState {
   step_id: string
-  status: string // PENDING | SCHEDULED | COMPLETED | FAILED | CANCELLED (phase 5: TIMED_OUT)
+  status: string // PENDING | SCHEDULED | COMPLETED | FAILED | CANCELLED | TIMED_OUT; undo steps have step_id "<step>:compensate"
   attempt: number
   output: unknown
   error?: string
@@ -94,7 +94,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const LIVE_MS = 2000
-export const isTerminal = (s?: string) => !!s && s !== 'RUNNING'
+// COMPENSATING is still in progress (undoing), so it is live like RUNNING.
+export const isTerminal = (s?: string) => !!s && s !== 'RUNNING' && s !== 'COMPENSATING'
+/** Cancel (and signals) answer 409 while compensating, so only a RUNNING execution can be cancelled. */
+export const cancellable = (s?: string) => s === 'RUNNING'
 
 export function useExecutions(status: string, workflow: string, limit?: number) {
   const q = new URLSearchParams()

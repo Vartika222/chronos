@@ -46,3 +46,30 @@ test('playback lingers on long real gaps, within bounds', () => {
   expect(pause(f, 3)).toBe(1010) // the 30 s lease gap: 260 + 30000/40
   expect(pause(f, 0)).toBe(400)
 })
+
+// charge fails; the run compensates (undoes) validate, whose undo step completes, and ends FAILED.
+const compensating = [
+  ev(1, 0, 'WORKFLOW_STARTED', { workflow: 'order', version: 1 }),
+  ev(2, 0, 'STEP_SCHEDULED', { step_id: 'validate', queue: 'orders' }),
+  ev(3, 1, 'STEP_COMPLETED', { step_id: 'validate', attempt: 1, worker_id: 'w1' }),
+  ev(4, 1, 'STEP_SCHEDULED', { step_id: 'charge', queue: 'orders' }),
+  ev(5, 2, 'STEP_FAILED', { step_id: 'charge', attempt: 1, worker_id: 'w1', error: 'card declined' }),
+  ev(6, 2, 'WORKFLOW_COMPENSATING', { reason: 'step charge failed', then: 'FAILED' }),
+  ev(7, 2, 'COMPENSATION_SCHEDULED', { step_id: 'validate:compensate', activity: 'unvalidate' }),
+  ev(8, 3, 'STEP_COMPLETED', { step_id: 'validate:compensate', attempt: 1, worker_id: 'w2' }),
+  ev(9, 3, 'WORKFLOW_FAILED', { reason: 'step charge failed' }),
+]
+
+test('a compensating run undoes its steps and then ends with the status it named', () => {
+  const f = tape(compensating, [])
+  expect(stateAt(f, 6).workflow).toBe('COMPENSATING')
+  expect(label(f[5])).toBe('workflow compensating · then failed')
+  expect(f[5].error).toBe('step charge failed') // reason shows where an error would
+  expect(stateAt(f, 7).steps['validate:compensate']).toBe('QUEUED')
+  expect(stateAt(f, 9)).toEqual({ workflow: 'FAILED', steps: { validate: 'COMPLETED', charge: 'FAILED', 'validate:compensate': 'COMPLETED' } })
+})
+
+test('a compensation scheduled under the plain step id still lands on its undo step', () => {
+  const f = tape([ev(1, 0, 'WORKFLOW_COMPENSATING', { then: 'TIMED_OUT' }), ev(2, 0, 'COMPENSATION_SCHEDULED', { step_id: 'ship' })], [])
+  expect(stateAt(f, 2).steps).toEqual({ 'ship:compensate': 'QUEUED' })
+})

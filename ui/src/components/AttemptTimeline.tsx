@@ -1,5 +1,5 @@
 import type { Attempt, WorkflowStep } from '../api'
-import { statusInfo } from '../status'
+import { statusInfo, undoOf } from '../status'
 import { clock, duration } from '../time'
 import { StatusMark } from './common'
 
@@ -11,7 +11,9 @@ export function AttemptTimeline({ steps, attempts, from, to }: { steps: Workflow
   const t0 = Date.parse(from)
   const span = Math.max(to - t0, 1)
   const pct = (t: number) => `${(((t - t0) / span) * 100).toFixed(3)}%`
-  const byStep = steps.map((s) => ({ step: s.id, rows: attempts.filter((a) => a.step_id === s.id) }))
+  // Undo (compensation) steps get rows after the workflow's own, newest step first, the order they run in.
+  const undos = steps.map((s) => undoOf(s.id)).filter((id) => attempts.some((a) => a.step_id === id)).reverse()
+  const byStep = [...steps.map((s) => s.id), ...undos].map((id) => ({ step: id, rows: attempts.filter((a) => a.step_id === id) }))
   const end = (a: Attempt) => (a.ended_at ? Date.parse(a.ended_at) : to)
   const resultOf = (a: Attempt) => a.result ?? 'RUNNING'
   const describe = (a: Attempt) =>

@@ -104,7 +104,8 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 }
 .status[data-tone='muted'] { color: var(--muted); }
 .status[data-tone='live'] i { color: var(--cyan); }
-.status[data-tone='alert'] { background: var(--paper); color: var(--void); padding: 1px 9px 1px 7px; border-radius: 100000px; }
+.status[data-tone='alert'], .status[data-tone='critical'] { background: var(--paper); color: var(--void); padding: 1px 9px 1px 7px; border-radius: 100000px; }
+.status[data-tone='critical'] { box-shadow: 0 0 0 2px var(--void), 0 0 0 3.5px var(--paper); font-weight: 600; } /* a second ring: worse than failed */
 .status i { position: relative; flex: none; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; }
 .status[data-mark='solid'] i { background: currentColor; }
 .status[data-mark='dashed'] i { border-style: dashed; border-radius: 2px; width: 10px; height: 10px; }
@@ -115,6 +116,13 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
   background: currentColor; transform: rotate(45deg);
 }
 .status[data-mark='clock'] i::after { top: 1px; bottom: 50%; transform: none; }
+.status[data-mark='undo'] i { border-right-color: transparent; animation: undo 1.6s linear infinite; } /* a ring turning backwards */
+@keyframes undo { to { transform: rotate(-360deg); } }
+.status[data-mark='cross'] i { border: none; }
+.status[data-mark='cross'] i::before, .status[data-mark='cross'] i::after {
+  content: ''; position: absolute; left: 50%; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: currentColor; transform: rotate(45deg);
+}
+.status[data-mark='cross'] i::after { transform: rotate(-45deg); }
 .status[data-mark='pulse'] i { background: currentColor; }
 .status[data-mark='pulse'] i::after,
 .live::before { animation: pulse 1.8s var(--ease) infinite; }
@@ -123,7 +131,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 
 .stamp { font-size: 13px; padding: 7px 14px; border: 1px solid var(--slate); border-radius: 100000px; }
 .stamp[data-tone='live'] { border-color: var(--cyan); }
-.stamp[data-tone='alert'] { border-color: var(--paper); padding: 7px 14px; }
+.stamp[data-tone='alert'], .stamp[data-tone='critical'] { border-color: var(--paper); padding: 7px 14px; }
 
 .live { display: inline-flex; align-items: center; gap: 8px; font: 12px var(--mono); letter-spacing: 0.02em; color: var(--paper); }
 .live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); }
@@ -163,7 +171,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 .wf { font-family: var(--serif); font-size: 22px; line-height: 1; }
 .ver { font: 11px var(--mono); color: var(--muted); }
 .row-error { margin-top: 6px; max-width: 46ch; font: 12px/1.4 var(--mono); color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-link:not([data-status='FAILED'], [data-status='TIMED_OUT']) .row-error { color: var(--muted); }
+.row-link:not([data-status='FAILED'], [data-status='TIMED_OUT'], [data-status='COMPENSATING'], [data-status='COMPENSATION_FAILED']) .row-error { color: var(--muted); }
 .empty { padding: 48px 14px !important; color: var(--muted); }
 .hint { display: block; margin-top: 8px; font: 12px var(--mono); }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -200,6 +208,7 @@ tr[data-silent] td { color: var(--muted); }
 .dag-node-id { font: 14px/1.2 var(--mono); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; }
 .dag-node-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dag-node-tries { font: 11px var(--mono); color: var(--muted); }
+.dag-node-undo { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed currentColor; font: 11px var(--mono); }
 .dag-node[data-mark='solid'][data-tone='fg'] { border-color: var(--steel); }
 .dag-node[data-mark='pulse'] { border-color: var(--cyan); }
 .dag-node[data-tone='alert'][data-mark='solid'] { background: var(--paper); color: var(--void); border-color: var(--paper); }
@@ -244,6 +253,7 @@ tr[data-silent] td { color: var(--muted); }
 .history summary:hover .history-type { text-decoration: underline; text-decoration-color: var(--cyan); }
 .history-type { font: 13px var(--mono); }
 .history li[data-bad] .history-type { background: var(--paper); color: var(--void); padding: 0 8px; border-radius: 100000px; }
+.history li[data-undo] .history-type { color: var(--cyan); }
 .history-step { font-family: var(--serif); font-size: 19px; line-height: 1; margin-left: 4px; }
 .history-at { margin-left: auto; font-size: 11px; color: var(--muted); }
 .history details[open] summary { padding-bottom: 8px; }
@@ -298,7 +308,7 @@ tr[data-silent] td { color: var(--muted); }
 .tapes button:hover { border-color: var(--steel); }
 .tapes button[aria-pressed='true'] { border-color: var(--cyan); }
 .tapes .status { font-size: 0; gap: 0; padding: 0; background: none; }
-.tapes .status[data-tone='alert'] { color: var(--paper); }
+.tapes .status[data-tone='alert'], .tapes .status[data-tone='critical'] { color: var(--paper); }
 .tapes .status[data-tone='alert'] i { background: var(--paper); border-radius: 2px; }
 
 .band { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; padding: 56px 0 0; border-top: 1px solid var(--rule); }
@@ -396,6 +406,13 @@ tr[data-silent] td { color: var(--muted); }
 .deck-node[data-status='FAILED'] rect, .deck-node[data-status='TIMED_OUT'] rect { fill: var(--void); stroke: var(--paper); stroke-dasharray: none; stroke-width: 2; }
 .deck-node[data-status='FAILED'] text, .deck-node[data-status='TIMED_OUT'] text { fill: var(--paper); }
 .deck-node[data-status='CANCELLED'] text { text-decoration: line-through; }
+/* Undo (compensation): ↺ on the node; while it runs the ring turns sky, once done the step reads as hollow (undone) */
+.deck-node[data-undo] rect { stroke-dasharray: 2 4; }
+.deck-node[data-undo='QUEUED'] rect, .deck-node[data-undo='RUNNING'] rect { fill: rgba(68, 204, 255, 0.12); stroke: var(--sky); stroke-width: 2.5; animation: glow 1.4s ease-in-out infinite alternate; }
+.deck-node[data-undo='COMPLETED'] rect { fill: transparent; stroke: rgba(255, 255, 255, 0.7); }
+.deck-node[data-undo='COMPLETED'] text { fill: rgba(255, 255, 255, 0.85); }
+.deck-node[data-undo='FAILED'] rect { fill: var(--void); stroke: var(--paper); stroke-width: 3; stroke-dasharray: none; }
+.deck-node[data-undo='FAILED'] text { fill: var(--paper); }
 .deck-wave { position: relative; z-index: 1; display: block; width: 100%; height: 44px; margin-top: 12px; }
 .deck-wave rect { fill: rgba(255, 255, 255, 0.22); }
 .deck-wave rect[data-on] { fill: var(--paper); }
@@ -407,6 +424,7 @@ tr[data-silent] td { color: var(--muted); }
 .deck-count { flex: none; color: rgba(255, 255, 255, 0.7); font-variant-numeric: tabular-nums; }
 .deck-sub { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; min-height: 17px; color: rgba(255, 255, 255, 0.7); font-size: 11px; }
 .deck-sub > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-sub > :last-child:not(:first-child) { flex: none; white-space: nowrap; }
 .deck-err { color: var(--paper); }
 .deck-controls { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 0 4px 0 42px; }
 .deck-controls button {
