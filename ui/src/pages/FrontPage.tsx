@@ -72,9 +72,9 @@ const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 const ease = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k) }
 
 /**
- * Pins the hero and turns scroll progress through it into the story: on wide screens the deck crosses from the
- * right column to the left and the chapters follow on the right, the deck turning to face the text
- * (look: -1 left, +1 right); chapters fade through, and the tape scrubs.
+ * Pins the hero and turns scroll progress through it into the story: on wide screens the deck moves from the
+ * right column to the centre, holds there for one beat, then goes on to the left while the chapters follow on
+ * the right, the deck turning to face the text (look: -1 left, 0 ahead, +1 right). The tape scrubs throughout.
  */
 function useScrollStory() {
   const ref = useRef<HTMLElement>(null)
@@ -104,8 +104,11 @@ function useScrollStory() {
       const last = chapters.length - 1
       const pin = el.querySelector<HTMLElement>('.scrolly-pin')!
       const travel = getComputedStyle(pin).getPropertyValue('--travel').trim() === '1' // set by CSS where both sides have room
+      // Story beats: hero, (wide screens) the deck alone at the centre, then each chapter.
+      const beats = travel ? last + 1 : last
+      const at = p * beats
       chapters.forEach((c, i) => {
-        const d = p * last - i
+        const d = at - (travel && i ? i + 1 : i)
         const off = Math.max(0, Math.abs(d) - 0.22) // each chapter holds still and sharp around its point
         const o = Math.max(0, 1 - off * 2.6)
         c.style.opacity = o.toFixed(3)
@@ -113,18 +116,22 @@ function useScrollStory() {
         c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
         c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
       })
+      const t1 = travel ? ease((at - 0.15) / 0.7) : 0 // to the centre as the hero gives way
+      const t2 = travel ? ease((at - 1.15) / 0.7) : 0 // then on to the left as chapter one arrives
       if (device) {
-        const t = travel ? ease((p - 0.02) / 0.12) : 0 // across to the left column while the hero gives way to chapter one
         const deck = device.querySelector('.deck3d') ?? device
-        const b = deck.getBoundingClientRect(), pr = pin.getBoundingClientRect()
-        const dx = pr.left - (device.getBoundingClientRect().left - moved.x) // the device column, mirrored
-        const dy = pr.top + pr.height / 2 - (b.top + b.height / 2 - moved.y) // and centred, the picker below it having faded
-        moved = { x: dx * t, y: dy * t }
-        device.style.transform = t ? `translate3d(${moved.x.toFixed(1)}px, ${moved.y.toFixed(1)}px, 0)` : ''
-        device.style.setProperty('--away', t.toFixed(3))
-        device.toggleAttribute('data-away', t > 0.4)
+        const b = deck.getBoundingClientRect(), dv = device.getBoundingClientRect(), pr = pin.getBoundingClientRect()
+        const left = dv.left - moved.x // where the device column rests
+        const toCentre = pr.left + pr.width / 2 - (left + dv.width / 2)
+        const toLeft = pr.left - left // the device column, mirrored
+        const dy = pr.top + pr.height / 2 - (b.top + b.height / 2 - moved.y) // centred, the picker below it having faded
+        const x = toCentre * t1 + (toLeft - toCentre) * t2
+        moved = { x, y: dy * t1 }
+        device.style.transform = t1 ? `translate3d(${moved.x.toFixed(1)}px, ${moved.y.toFixed(1)}px, 0)` : ''
+        device.style.setProperty('--away', t1.toFixed(3))
+        device.toggleAttribute('data-away', t1 > 0.4)
       }
-      look.current = travel ? -1 + 2 * ease((p - 0.02) / 0.12) : -1 // faces the hero on the left, then the chapters on the right
+      look.current = -1 + t1 + t2 // faces the hero, then straight ahead, then the chapters on the right
       el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
       setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)

@@ -255,6 +255,7 @@ tr[data-silent] td { color: var(--muted); }
 
 /* The scroll story: the first screen pins while chapters pass and the deck loops and scrubs (FrontPage useScrollStory) */
 .scrolly { position: relative; height: 480vh; }
+@media (min-width: 1200px) { .scrolly { height: 560vh; } } /* one more beat: the deck alone at the centre */
 .scrolly-pin {
   position: sticky; top: 0; height: 100vh; min-height: 640px;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 72px; align-items: center;
@@ -278,8 +279,8 @@ tr[data-silent] td { color: var(--muted); }
 .hero-device > :not(.deck3d) { opacity: calc(1 - var(--away, 0) * 1.6); } /* the tape picker stays behind as the deck travels */
 .hero-device[data-away] > :not(.deck3d) { pointer-events: none; }
 
-/* Wide screens with motion: the deck crosses to the left column and the chapters take the right,
-   the hero's layout mirrored. FrontPage reads --travel to know it has room. */
+/* Wide screens with motion: the deck goes to the centre for a beat, then on to the left column, and the
+   chapters take the right, the hero's layout mirrored. FrontPage reads --travel to know it has room. */
 @media (min-width: 1200px) and (prefers-reduced-motion: no-preference) {
   .scrolly-pin { --travel: 1; }
   .scrolly-text { grid-area: 1 / 1 / 2 / 3; height: 100%; }
