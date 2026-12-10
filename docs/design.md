@@ -169,6 +169,18 @@ RETURNING id, fencing_token, payload;
 
 **7. Compensation (Saga).** A step may declare `compensate: <handler>`. When a workflow fails or times out, the coordinator schedules the compensations of every step that started (completed or not: at-least-once means an unreported step may have had its effect), newest first, one at a time, as ordinary tasks with their step's retries and idempotency key ([ADR 0005](adr/0005-saga-compensates-started-steps.md)).
 
+**8. Execution lifecycle.** An execution's status changes only in `internal/engine/lifecycle.go`, and each change writes the status once together with its `WORKFLOW_<status>` event. A database CHECK constraint (migration 00004) holds the column to these values:
+
+| From | To | When |
+|---|---|---|
+| RUNNING | COMPLETED | every step completed |
+| RUNNING | CANCELLED | cancelled (never compensates) |
+| RUNNING | FAILED / TIMED_OUT | a step gave up / the deadline passed, with no started step to undo |
+| RUNNING | COMPENSATING | the same, with a started step to undo; `end_status` holds FAILED or TIMED_OUT |
+| COMPENSATING | `end_status` | no compensation left; `end_status` is COMPENSATION_FAILED if one gave up |
+
+While an execution is COMPENSATING, only its compensation tasks may change it: cancel and signals get 409.
+
 ### Failure model
 
 | Failure | What Chronos does | Guarantee |

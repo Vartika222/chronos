@@ -192,17 +192,7 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		}
 		break
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE workflow_execution SET status = 'COMPLETED',
-			output = (SELECT jsonb_object_agg(step_id, output) FROM step_execution WHERE execution_id = $1)
-		WHERE id = $1`, x.id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id); err != nil {
-		return err // the deadline timer, if any
-	}
-	x.status = "COMPLETED"
-	return appendEvent(ctx, tx, x, "WORKFLOW_COMPLETED", nil)
+	return complete(ctx, tx, x)
 }
 
 // completeWaitingStep completes a timer or signal-wait step with output.
@@ -249,7 +239,7 @@ func (e *Engine) FailTask(ctx context.Context, taskID, token int64, msg string, 
 // Cancel stops a running execution. Leased tasks lose their lease; workers' late reports are rejected.
 func (e *Engine) Cancel(ctx context.Context, execID string) error {
 	return e.transition(ctx, e.existingExecution(execID), func(tx pgx.Tx, x *execution, _ *taskRow) error {
-		return endWorkflow(ctx, tx, x, "CANCELLED", "cancelled")
+		return end(ctx, tx, x, StatusCancelled, "cancelled")
 	})
 }
 
@@ -303,48 +293,12 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 		return err
 	}
 	if t.compensates != "" { // a compensation gave up: run the rest, then flag the execution
-		if _, err := tx.Exec(ctx, `UPDATE workflow_execution SET end_status = 'COMPENSATION_FAILED' WHERE id = $1`, x.id); err != nil {
+		if err := compensationGaveUp(ctx, tx, x); err != nil {
 			return err
 		}
 		return compensateNext(ctx, tx, x)
 	}
-	return endWorkflow(ctx, tx, x, "FAILED", fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))
-}
-
-// endWorkflow moves a running execution to a terminal status (FAILED, CANCELLED, TIMED_OUT) and
-// revokes all its outstanding work: open attempts, live tasks, waiting steps and pending timers.
-// A FAILED or TIMED_OUT execution with started steps to undo goes to COMPENSATING first
-// (compensation.go) and reaches status once its compensations have run.
-func endWorkflow(ctx context.Context, tx pgx.Tx, x *execution, status, msg string) error {
-	b := &pgx.Batch{}
-	b.Queue(`UPDATE workflow_execution SET status = $2, error = $3 WHERE id = $1`, x.id, status, msg)
-	b.Queue(`UPDATE attempt a SET ended_at = coalesce($2::timestamptz, now()), result = 'CANCELLED' FROM task t
-	         WHERE a.task_id = t.id AND t.execution_id = $1 AND a.ended_at IS NULL`, x.id, x.now)
-	b.Queue(`UPDATE task SET status = 'CANCELLED', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1
-	         WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, x.id)
-	b.Queue(`UPDATE step_execution SET status = 'CANCELLED' WHERE execution_id = $1 AND status IN ('PENDING', 'SCHEDULED', 'WAITING')`, x.id)
-	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
-	x.status = status // so the transition knows not to advance
-	if status == "FAILED" || status == "TIMED_OUT" {
-		s, err := nextCompensation(ctx, tx, x)
-		if err != nil {
-			return err
-		}
-		if s != nil {
-			if _, err := tx.Exec(ctx, `UPDATE workflow_execution SET status = 'COMPENSATING', end_status = $2 WHERE id = $1`, x.id, status); err != nil {
-				return err
-			}
-			x.status = "COMPENSATING"
-			if err := appendEvent(ctx, tx, x, "WORKFLOW_COMPENSATING", map[string]any{"reason": msg, "then": status}); err != nil {
-				return err
-			}
-			return scheduleCompensation(ctx, tx, x, s)
-		}
-	}
-	return appendEvent(ctx, tx, x, "WORKFLOW_"+status, map[string]any{"reason": msg})
+	return end(ctx, tx, x, StatusFailed, fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))
 }
 
 func isUniqueViolation(err error, constraint string) bool {

@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,8 +16,7 @@ import (
 //
 //  1. lock what is being changed, execution row first, then task, timer or signal rows (the lock order in engine.go);
 //     a leasedTask lock also checks the caller's fencing token (ErrStaleToken);
-//  2. reject the change if the execution is no longer RUNNING (ErrConflict), except that while it is
-//     COMPENSATING its compensation tasks may still change;
+//  2. reject the change unless the Execution lifecycle allows it (mayChange, lifecycle.go): ErrConflict;
 //  3. run change, which writes its own status updates and history events;
 //  4. advance: schedule steps whose dependencies are now complete, or complete the workflow;
 //  5. commit, then wake idle pollers for the tasks made ready (after commit: ADR 0003).
@@ -34,13 +32,13 @@ func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx
 			return err
 		}
 		x.now = now
-		if x.status != "RUNNING" && (x.status != "COMPENSATING" || t == nil || t.compensates == "") {
-			return fmt.Errorf("%w: execution is %s", ErrConflict, x.status)
+		if err := mayChange(x, t); err != nil {
+			return err
 		}
 		if err := change(tx, x, t); err != nil {
 			return err
 		}
-		if x.status != "RUNNING" {
+		if x.status != StatusRunning {
 			return nil // the change ended the workflow (or is compensating it); nothing left to schedule
 		}
 		return e.advance(ctx, tx, x)
@@ -67,7 +65,7 @@ func (e *Engine) newExecution(workflow string, version int, input any, timeout t
 		if err != nil {
 			return nil, nil, err
 		}
-		x := &execution{status: "RUNNING", version: version, wf: wf}
+		x := &execution{status: StatusRunning, version: version, wf: wf}
 		var deadline *time.Time
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO workflow_execution (def_name, def_version, status, input, created_at, updated_at, deadline_at)
@@ -124,7 +122,7 @@ func (e *Engine) anyTask(id int64) lockFn {
 // execution is the locked view of one workflow run that transitions are decided from.
 type execution struct {
 	id      string
-	status  string
+	status  Status
 	version int
 	wf      *spec.Workflow
 	ready   map[string]int // tasks made ready in this transaction, per queue; kicked after commit

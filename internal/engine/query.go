@@ -16,7 +16,7 @@ type Execution struct {
 	Namespace string          `json:"namespace"`
 	Workflow  string          `json:"workflow"`
 	Version   int             `json:"version"`
-	Status    string          `json:"status"`
+	Status    Status          `json:"status"`
 	Input     json.RawMessage `json:"input"`
 	Output    json.RawMessage `json:"output"`
 	Error     string          `json:"error,omitempty"`

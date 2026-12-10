@@ -89,13 +89,13 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 		}
 
 		x, _ := e.GetExecution(ctx, id)
-		if want := map[bool]string{false: "COMPLETED", true: "FAILED"}[wantFailed]; x.Status != want {
+		if want := map[bool]engine.Status{false: "COMPLETED", true: "FAILED"}[wantFailed]; x.Status != want {
 			rt.Fatalf("status %s, want %s", x.Status, want)
 		}
 
 		// History: gapless, starts once, ends once with the terminal event, deps complete before dependents are scheduled.
 		h := checkHistoryR(rt, e, id)
-		if h[0].Type != "WORKFLOW_STARTED" || h[len(h)-1].Type != "WORKFLOW_"+x.Status {
+		if h[0].Type != "WORKFLOW_STARTED" || h[len(h)-1].Type != "WORKFLOW_"+string(x.Status) {
 			rt.Fatalf("history runs %s .. %s", h[0].Type, h[len(h)-1].Type)
 		}
 		completedAt := map[string]int{}

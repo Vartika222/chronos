@@ -60,7 +60,7 @@ func scheduleCompensation(ctx context.Context, tx pgx.Tx, x *execution, s *spec.
 }
 
 // compensateNext schedules the next compensation of a COMPENSATING execution, or, when none is
-// left, ends it with its end_status.
+// left, ends it (lifecycle.go).
 func compensateNext(ctx context.Context, tx pgx.Tx, x *execution) error {
 	s, err := nextCompensation(ctx, tx, x)
 	if err != nil {
@@ -69,10 +69,5 @@ func compensateNext(ctx context.Context, tx pgx.Tx, x *execution) error {
 	if s != nil {
 		return scheduleCompensation(ctx, tx, x, s)
 	}
-	var reason string
-	if err := tx.QueryRow(ctx, `UPDATE workflow_execution SET status = end_status WHERE id = $1 RETURNING status, coalesce(error, '')`, x.id).
-		Scan(&x.status, &reason); err != nil {
-		return err
-	}
-	return appendEvent(ctx, tx, x, "WORKFLOW_"+x.status, map[string]any{"reason": reason})
+	return compensated(ctx, tx, x)
 }

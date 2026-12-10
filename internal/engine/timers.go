@@ -53,7 +53,7 @@ func (e *Engine) FireTimersOnce(ctx context.Context) (int, error) {
 			}
 			fired = true
 			if kind == "DEADLINE" {
-				return endWorkflow(ctx, tx, x, "TIMED_OUT", "deadline exceeded")
+				return end(ctx, tx, x, StatusTimedOut, "deadline exceeded")
 			}
 			if err := appendEvent(ctx, tx, x, "TIMER_FIRED", map[string]any{"step_id": *stepID}); err != nil {
 				return err

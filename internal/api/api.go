@@ -111,7 +111,7 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 	if id, ok := s.execID(w, r); ok {
-		s.reply(w, r, map[string]string{"status": "CANCELLED"}, s.e.Cancel(r.Context(), id))
+		s.reply(w, r, map[string]engine.Status{"status": engine.StatusCancelled}, s.e.Cancel(r.Context(), id))
 	}
 }
 

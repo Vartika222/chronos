@@ -57,7 +57,7 @@ func status(t *testing.T, e *engine.Engine, id string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return x.Status
+	return string(x.Status)
 }
 
 func fastRetry(max int) *spec.RetryPolicy {
