@@ -44,6 +44,11 @@ type Engine struct {
 	// Set it before Run or any other call.
 	Clock Clock
 
+	// ProviderLimits caps how many tasks of each provider (a step's provider field) are leased at
+	// once, across every worker and server. A provider not listed has no limit. Set it before Run.
+	// shortcut: per-server config, so every server must be given the same limits; move to a table if they need to change live.
+	ProviderLimits map[string]int
+
 	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
 	seen sync.Map // worker id -> seenWorker: last registry write from Poll
 

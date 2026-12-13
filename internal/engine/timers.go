@@ -3,13 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+
+	"chronos/spec"
 
 	"github.com/jackc/pgx/v5"
 )
 
 // FireTimersOnce fires every timer that is due: a timer step completes (and its dependents are
-// scheduled), a DEADLINE ends its execution as TIMED_OUT. Each firing is a Transition that
+// scheduled), a DEADLINE ends its execution as TIMED_OUT, and a SIGNAL_TIMEOUT fails a signal-wait
+// step that is still waiting, which fails the execution. Each firing is a Transition that
 // re-checks the timer under the execution lock, so a timer fires once even with every server
 // firing at the same time. Returns how many timers this call fired.
 func (e *Engine) FireTimersOnce(ctx context.Context) (int, error) {
@@ -52,8 +56,11 @@ func (e *Engine) FireTimersOnce(ctx context.Context) (int, error) {
 				return err
 			}
 			fired = true
-			if kind == "DEADLINE" {
+			switch kind {
+			case "DEADLINE":
 				return end(ctx, tx, x, StatusTimedOut, "deadline exceeded")
+			case "SIGNAL_TIMEOUT":
+				return expireSignalWait(ctx, tx, x, *stepExecID, x.wf.Step(*stepID))
 			}
 			if err := appendEvent(ctx, tx, x, "TIMER_FIRED", map[string]any{"step_id": *stepID}); err != nil {
 				return err
@@ -71,6 +78,22 @@ func (e *Engine) FireTimersOnce(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// expireSignalWait fails a signal-wait step whose timeout passed before its signal arrived (a
+// delivered signal cancels the timer), and with it the execution, which compensates as usual.
+func expireSignalWait(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, s *spec.Step) error {
+	msg := fmt.Sprintf("step %s: no %q signal within %d ms", s.ID, s.Signal, s.TimeoutMS)
+	if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'FAILED', error = $2 WHERE id = $1 AND status = 'WAITING'`, stepExecID, msg); err != nil {
+		return err
+	}
+	if err := appendEvent(ctx, tx, x, "SIGNAL_TIMED_OUT", map[string]any{"step_id": s.ID, "signal": s.Signal}); err != nil {
+		return err
+	}
+	if err := appendEvent(ctx, tx, x, "STEP_FAILED", map[string]any{"step_id": s.ID, "attempts": 0}); err != nil {
+		return err
+	}
+	return end(ctx, tx, x, StatusFailed, msg)
 }
 
 func (e *Engine) timerLoop(ctx context.Context) {

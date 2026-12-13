@@ -57,7 +57,7 @@ func TestExecutionLifecycle(t *testing.T) {
 			case "complete":
 				err = e.CompleteTask(ctx, ship.ID, ship.FencingToken, nil)
 			case "fail":
-				err = e.FailTask(ctx, ship.ID, ship.FencingToken, "no courier", true)
+				err = e.FailTask(ctx, ship.ID, ship.FencingToken, "no courier", true, 0)
 			case "timeout":
 				clk.Advance(2 * time.Hour)
 				_, err = e.FireTimersOnce(ctx)
@@ -77,7 +77,7 @@ func TestExecutionLifecycle(t *testing.T) {
 					t.Fatalf("got %+v, want the refund of charge", refund)
 				}
 				if c.refund == "give-up" {
-					err = e.FailTask(ctx, refund.ID, refund.FencingToken, "provider down", true)
+					err = e.FailTask(ctx, refund.ID, refund.FencingToken, "provider down", true, 0)
 				} else {
 					err = e.CompleteTask(ctx, refund.ID, refund.FencingToken, nil)
 				}

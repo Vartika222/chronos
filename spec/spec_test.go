@@ -28,6 +28,11 @@ func TestValidate(t *testing.T) {
 		{"compensate ok", []Step{{ID: "a", Queue: "q", Compensate: "undo-a"}}, ""},
 		{"bad compensate", []Step{{ID: "a", Queue: "q", Compensate: "un do"}}, "compensate"},
 		{"compensate on timer", []Step{{ID: "a", Type: Timer, DurationMS: 1, Compensate: "x"}}, "only activity"},
+		{"provider ok", []Step{{ID: "a", Queue: "q", Provider: "anthropic"}}, ""},
+		{"bad provider", []Step{{ID: "a", Queue: "q", Provider: "an thropic"}}, "provider"},
+		{"provider on signal", []Step{{ID: "a", Type: SignalWait, Signal: "s", Provider: "x"}}, "only activity"},
+		{"expiring signal ok", []Step{{ID: "a", Type: SignalWait, Signal: "s", TimeoutMS: 1000}}, ""},
+		{"negative signal timeout", []Step{{ID: "a", Type: SignalWait, Signal: "s", TimeoutMS: -1}}, "timeout_ms"},
 		{"priority overflow", []Step{{ID: "a", Queue: "q", Priority: 1 << 31}}, "priority"},
 		{"empty", nil, "no steps"},
 	}

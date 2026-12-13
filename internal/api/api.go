@@ -15,7 +15,10 @@ import (
 	"chronos/spec"
 )
 
-const maxBody = 1 << 20
+const (
+	maxBody   = 1 << 20
+	maxOutput = 32 << 20 // a step's output; over engine.BlobThreshold it is stored as a blob
+)
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -40,6 +43,8 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("POST /v1/tasks/poll", s.poll)
 	v1.HandleFunc("POST /v1/tasks/{id}/heartbeat", s.heartbeat)
 	v1.HandleFunc("POST /v1/tasks/{id}/complete", s.complete)
+	v1.HandleFunc("POST /v1/tasks/{id}/memo", s.saveMemo)
+	v1.HandleFunc("GET /v1/blobs/{id}", s.blob)
 	v1.HandleFunc("GET /v1/workers", s.workers)
 	mux.Handle("/v1/", auth(apiKey, v1))
 	return mux
@@ -167,18 +172,41 @@ func (s *server) complete(w http.ResponseWriter, r *http.Request) {
 		Output       json.RawMessage `json:"output"`
 		Error        string          `json:"error"` // non-empty = the attempt failed
 		NonRetryable bool            `json:"non_retryable"`
+		RetryAfterMS int64           `json:"retry_after_ms"` // > 0: retry after this instead of the step's backoff (e.g. a 429's Retry-After)
+	}
+	id, ok := s.taskID(w, r)
+	if !ok || !s.decodeMax(w, r, &req, maxOutput) {
+		return
+	}
+	var err error
+	if req.Error != "" {
+		err = s.e.FailTask(r.Context(), id, req.FencingToken, req.Error, req.NonRetryable, time.Duration(req.RetryAfterMS)*time.Millisecond)
+	} else {
+		err = s.e.CompleteTask(r.Context(), id, req.FencingToken, req.Output)
+	}
+	s.reply(w, r, map[string]bool{"ok": true}, err)
+}
+
+func (s *server) saveMemo(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FencingToken int64           `json:"fencing_token"`
+		Key          string          `json:"key"`
+		Value        json.RawMessage `json:"value"`
+		Usage        engine.Usage    `json:"usage"`
 	}
 	id, ok := s.taskID(w, r)
 	if !ok || !s.decode(w, r, &req) {
 		return
 	}
-	var err error
-	if req.Error != "" {
-		err = s.e.FailTask(r.Context(), id, req.FencingToken, req.Error, req.NonRetryable)
-	} else {
-		err = s.e.CompleteTask(r.Context(), id, req.FencingToken, req.Output)
+	v, err := s.e.SaveMemo(r.Context(), id, req.FencingToken, req.Key, req.Value, req.Usage)
+	s.reply(w, r, map[string]json.RawMessage{"value": v}, err)
+}
+
+func (s *server) blob(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok { // blob ids are UUIDs too
+		b, err := s.e.GetBlob(r.Context(), id)
+		s.reply(w, r, b, err)
 	}
-	s.reply(w, r, map[string]bool{"ok": true}, err)
 }
 
 func (s *server) workers(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +233,11 @@ func (s *server) taskID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v); err != nil {
+	return s.decodeMax(w, r, v, maxBody)
+}
+
+func (s *server) decodeMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request body: " + err.Error()})
 		return false
 	}

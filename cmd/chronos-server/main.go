@@ -5,11 +5,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +48,9 @@ func run(log *slog.Logger) error {
 	defer pool.Close()
 
 	e := engine.New(pool, log)
+	if e.ProviderLimits, err = providerLimits(os.Getenv("CHRONOS_PROVIDER_LIMITS")); err != nil {
+		return err
+	}
 	go e.Run(ctx)
 
 	srv := &http.Server{Addr: addr, Handler: api.Handler(e, log, os.Getenv("CHRONOS_API_KEY")), ReadHeaderTimeout: 10 * time.Second,
@@ -61,4 +67,22 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// providerLimits parses CHRONOS_PROVIDER_LIMITS, e.g. "anthropic=4,gemini=2": at most that many
+// tasks of each provider leased at once. Every server must be given the same value.
+func providerLimits(v string) (map[string]int, error) {
+	if v == "" {
+		return nil, nil
+	}
+	m := map[string]int{}
+	for _, kv := range strings.Split(v, ",") {
+		name, n, ok := strings.Cut(strings.TrimSpace(kv), "=")
+		limit, err := strconv.Atoi(n)
+		if !ok || name == "" || err != nil || limit < 1 {
+			return nil, fmt.Errorf("CHRONOS_PROVIDER_LIMITS: bad entry %q, want provider=N with N >= 1", kv)
+		}
+		m[name] = limit
+	}
+	return m, nil
 }

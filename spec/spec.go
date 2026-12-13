@@ -30,10 +30,11 @@ type Step struct {
 	DependsOn  []string     `json:"depends_on,omitempty"`
 	Retry      *RetryPolicy `json:"retry,omitempty"`
 	Priority   int          `json:"priority,omitempty"`    // activity: higher is claimed first within a queue
-	TimeoutMS  int64        `json:"timeout_ms,omitempty"`  // activity: cap on one attempt; heartbeats don't extend it (0 = none)
+	TimeoutMS  int64        `json:"timeout_ms,omitempty"`  // activity: cap on one attempt, heartbeats don't extend it; signal-wait: the step fails if no signal arrives in time (0 = none)
 	DurationMS int64        `json:"duration_ms,omitempty"` // timer: how long to wait
 	Signal     string       `json:"signal,omitempty"`      // signal-wait: the signal name
 	Compensate string       `json:"compensate,omitempty"`  // activity: handler that undoes it if the workflow fails or times out
+	Provider   string       `json:"provider,omitempty"`    // activity: the external provider it calls (e.g. "anthropic"), for per-provider concurrency limits
 }
 
 // CompensationSuffix marks a compensation's step id ("charge" + ":compensate"); ':' never appears in a step id.
@@ -86,6 +87,9 @@ func (w *Workflow) Validate() error {
 			if s.Compensate != "" && !idRe.MatchString(s.Compensate) {
 				return fmt.Errorf("step %q: compensate must match %s", s.ID, idRe)
 			}
+			if s.Provider != "" && !idRe.MatchString(s.Provider) {
+				return fmt.Errorf("step %q: provider must match %s", s.ID, idRe)
+			}
 		case Timer:
 			if s.DurationMS <= 0 {
 				return fmt.Errorf("step %q: timer needs a positive duration_ms", s.ID)
@@ -94,11 +98,14 @@ func (w *Workflow) Validate() error {
 			if !idRe.MatchString(s.Signal) {
 				return fmt.Errorf("step %q: signal-wait needs a signal name matching %s", s.ID, idRe)
 			}
+			if s.TimeoutMS < 0 {
+				return fmt.Errorf("step %q: timeout_ms must not be negative", s.ID)
+			}
 		default:
 			return fmt.Errorf("step %q: unsupported type %q", s.ID, s.Type)
 		}
-		if s.Compensate != "" && s.Kind() != Activity {
-			return fmt.Errorf("step %q: only activity steps can have compensate", s.ID)
+		if (s.Compensate != "" || s.Provider != "") && s.Kind() != Activity {
+			return fmt.Errorf("step %q: only activity steps can have compensate or provider", s.ID)
 		}
 		if s.Priority < math.MinInt32 || s.Priority > math.MaxInt32 {
 			return fmt.Errorf("step %q: priority must fit in 32 bits", s.ID)

@@ -181,6 +181,8 @@ RETURNING id, fencing_token, payload;
 
 While an execution is COMPENSATING, only its compensation tasks may change it: cancel and signals get 409.
 
+**9. Agent workloads.** An agent loop is one activity step whose worker saves each LLM call's result and usage under a per-step key (`step_memo`); a retry receives them at claim and replays them, so a crash costs at most the call in flight ([ADR 0006](adr/0006-agent-runs-save-calls-inside-one-step.md)). A worker's `retry_after_ms` (a provider's 429) replaces the backoff for one retry. Steps may name a `provider`; with `CHRONOS_PROVIDER_LIMITS`, a claim skips tasks whose provider is at its limit and re-counts under a per-provider advisory lock, so concurrent claims on any server cannot overshoot. Outputs over 64 KiB are stored in `blob` and referenced as `{"$blob": id}`, keeping claims small (only `blob.go` touches that table, so S3 can replace it). A signal-wait step with `timeout_ms` gets a `SIGNAL_TIMEOUT` timer; a delivered signal cancels it, and firing fails the step and the execution.
+
 ### Failure model
 
 | Failure | What Chronos does | Guarantee |
@@ -208,7 +210,9 @@ While an execution is COMPENSATING, only its compensation tasks may change it: c
 | POST | `/v1/executions/{id}/retry` | Retry a failed execution from the failed step |
 | POST | `/v1/tasks/poll` | Worker long-poll; returns a task + lease + fencing token |
 | POST | `/v1/tasks/{id}/heartbeat` | Extend lease (rejected if token is stale) |
-| POST | `/v1/tasks/{id}/complete` | Report success or failure with token |
+| POST | `/v1/tasks/{id}/complete` | Report success or failure with token (`retry_after_ms` on a 429) |
+| POST | `/v1/tasks/{id}/memo` | Save a call's result and usage for the step (ADR 0006) |
+| GET | `/v1/blobs/{id}` | A large step output stored by reference |
 | GET | `/v1/workers` | Registered workers and health |
 
 ### Scaling path (only when measured)

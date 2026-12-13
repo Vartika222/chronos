@@ -55,7 +55,7 @@ func TestSagaCompensatesStartedStepsNewestFirst(t *testing.T) {
 	complete(t, e, pollQ(t, e)) // a
 	inFlight := pollQ(t, e)     // b: claimed, never reports
 	c := pollQ(t, e)
-	if err := e.FailTask(ctx, c.ID, c.FencingToken, "card declined", true); err != nil {
+	if err := e.FailTask(ctx, c.ID, c.FencingToken, "card declined", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, e, id); s != "COMPENSATING" {
@@ -77,7 +77,7 @@ func TestSagaCompensatesStartedStepsNewestFirst(t *testing.T) {
 			t.Fatalf("got compensation %+v, want %s by %s", task, want.step, want.activity)
 		}
 		if want.step == "charge" { // a failed compensation is retried like its step
-			if err := e.FailTask(ctx, task.ID, task.FencingToken, "provider down", false); err != nil {
+			if err := e.FailTask(ctx, task.ID, task.FencingToken, "provider down", false, 0); err != nil {
 				t.Fatal(err)
 			}
 			if s := status(t, e, id); s != "COMPENSATING" {
@@ -124,14 +124,14 @@ func TestCompensationGivesUpRunsRestAndFlags(t *testing.T) {
 	complete(t, e, pollQ(t, e))
 	complete(t, e, pollQ(t, e))
 	ship := pollQ(t, e)
-	if err := e.FailTask(ctx, ship.ID, ship.FencingToken, "no courier", true); err != nil {
+	if err := e.FailTask(ctx, ship.ID, ship.FencingToken, "no courier", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	release := pollQ(t, e)
 	if release.Compensates != "reserve" {
 		t.Fatalf("first compensation = %+v", release)
 	}
-	if err := e.FailTask(ctx, release.ID, release.FencingToken, "warehouse offline", true); err != nil {
+	if err := e.FailTask(ctx, release.ID, release.FencingToken, "warehouse offline", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	refund := pollQ(t, e)
@@ -254,7 +254,7 @@ func TestSagaNeverDoubleChargesUnderDuplicateDelivery(t *testing.T) {
 				case die:
 					continue // no report, no heartbeat: the lease expires and the step is delivered again
 				case fail != "":
-					_ = e.FailTask(ctx, task.ID, task.FencingToken, fail, nonRetryable)
+					_ = e.FailTask(ctx, task.ID, task.FencingToken, fail, nonRetryable, 0)
 				default:
 					_ = e.CompleteTask(ctx, task.ID, task.FencingToken, nil)
 					if rand.IntN(10) == 0 {

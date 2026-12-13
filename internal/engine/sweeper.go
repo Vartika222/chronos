@@ -33,10 +33,10 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 				return nil // a report or another sweeper got here first
 			case t.timedOut:
 				reclaimed = true
-				return e.failAttempt(ctx, tx, x, t, "TIMED_OUT", fmt.Sprintf("step timed out after %d ms", t.step.TimeoutMS), false)
+				return e.failAttempt(ctx, tx, x, t, "TIMED_OUT", fmt.Sprintf("step timed out after %d ms", t.step.TimeoutMS), false, 0)
 			case t.expired:
 				reclaimed = true
-				return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false)
+				return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false, 0)
 			}
 			return nil // a heartbeat got here first
 		})

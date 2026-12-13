@@ -14,7 +14,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 4 Leases and fencing | Done | [chaos/kill_worker.sh](chaos/kill_worker.sh): SIGKILL a worker mid-run across two servers, invariants checked in SQL |
 | 5 Retries, timers, signals | Done | A 24 h timer on a test clock survives a restart and fires once with two servers racing ([phase5_test.go](internal/engine/phase5_test.go)); signals (buffered, deduplicated), workflow deadlines and step timeouts (`TIMED_OUT`); [ADR 0004](docs/adr/0004-clock.md) |
 | 6 Side-effect safety | Done | 40 orders against the [demo payment service](examples/payment) while workers die mid-charge, report twice and report late: every completed order is charged once, every failed one is refunded or voided ([saga_test.go](internal/engine/saga_test.go)); Saga compensation ([ADR 0005](docs/adr/0005-saga-compensates-started-steps.md)); API `Idempotency-Key`; runs keep the workflow version they started on |
-| 7–12 | Not started (web UI started early, on its own branch) | |
+| 7 AI agent workloads | Done | [chaos/kill_agent.sh](chaos/kill_agent.sh): SIGKILL a research agent's worker mid-run; runs resume from their saved LLM calls, no finished call is paid twice, 429s retry after `Retry-After`, and every call's tokens and cost are recorded ([example](examples/agent), [test](examples/agent/main_test.go), [ADR 0006](docs/adr/0006-agent-runs-save-calls-inside-one-step.md)); per-provider concurrency limits; large outputs stored by reference; approvals that expire |
+| 8–12 | Not started (web UI started early, on its own branch) | |
 
 ## Run it
 
@@ -74,15 +75,33 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 
 | Type | Spec | What it does |
 | --- | --- | --- |
-| `activity` (default) | `queue`, optional `timeout_ms`, `retry`, `priority`, `compensate` | Run by a worker. `timeout_ms` caps one attempt (heartbeats don't extend it); a timed-out attempt is retried like a lost one. `compensate` names the handler that undoes it (see Sagas) |
+| `activity` (default) | `queue`, optional `timeout_ms`, `retry`, `priority`, `compensate`, `provider` | Run by a worker. `timeout_ms` caps one attempt (heartbeats don't extend it); a timed-out attempt is retried like a lost one. `compensate` names the handler that undoes it (see Sagas). `provider` names the external service it calls, for per-provider limits (see Agent workloads) |
 | `timer` | `duration_ms` | Waits durably: a row in Postgres, fired by any server, exactly once |
-| `signal-wait` | `signal` | Waits for `POST /v1/executions/{id}/signals` with that name; the payload becomes the step's output. Signals that arrive early are buffered |
+| `signal-wait` | `signal`, optional `timeout_ms` | Waits for `POST /v1/executions/{id}/signals` with that name; the payload becomes the step's output. Signals that arrive early are buffered. With `timeout_ms`, an approval that doesn't arrive in time fails the step, and the execution compensates |
 
 Starting with `"timeout_ms"` in the body sets a workflow deadline: past it the execution ends as `TIMED_OUT` and its outstanding work is revoked.
 
 ## Sagas
 
 If a workflow fails or times out, every step with a `compensate` handler that started is undone, newest first, before the execution ends: status `COMPENSATING`, then `FAILED` or `TIMED_OUT`. "Started" includes a step whose worker died before reporting, because its side effect may have happened. A compensation task carries `compensates` (the step) and that step's `idempotency_key`, is retried like its step, and if it gives up the rest still run and the execution ends `COMPENSATION_FAILED`. Cancel does not compensate. Handlers must cope with the original never having happened, or still being in flight: see the demo payment service's voided keys.
+
+## Agent workloads
+
+An LLM agent runs as one activity step that wraps each paid call in `chronos.Remember`:
+
+```go
+note, err := chronos.Remember(ctx, task, fmt.Sprintf("llm-%d", i), func(ctx context.Context) (string, chronos.Usage, error) {
+    return llm.Complete(ctx, prompt) // text plus its tokens and cost
+})
+```
+
+The result is saved with the server before the handler moves on. If the worker dies, the retried step gets its saved calls back and pays only for the one it was cut off in (ADR 0006). The execution's `usage` adds up every saved call's tokens and cost, including those of the attempt that died. Also:
+
+- **Rate limits:** return `chronos.RetryAfter(err, d)` on a 429 and the step is retried after `d` instead of its backoff.
+- **Per-provider limits:** `CHRONOS_PROVIDER_LIMITS=anthropic=4` on every server caps how many tasks of steps with that `provider` are leased at once, across all workers.
+- **Large outputs:** an output over 64 KiB is stored once and passed to later steps as `{"$blob": id}`; `task.Result` and `client.Resolve` fetch it.
+
+[examples/agent](examples/agent) is a research agent on Claude Opus 5.5 (or a fake LLM for tests): research, an approval that expires after 24 h, a re-check of the findings, then publish.
 
 ## Guarantees
 

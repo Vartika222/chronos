@@ -24,6 +24,7 @@ type Execution struct {
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Steps     []StepState     `json:"steps"`
+	Usage     Usage           `json:"usage"` // what the calls its steps saved cost (SaveMemo)
 }
 
 type StepState struct {
@@ -69,7 +70,12 @@ func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error
 	if err != nil {
 		return nil, err
 	}
-	x.Steps, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StepState])
+	if x.Steps, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StepState]); err != nil {
+		return nil, err
+	}
+	err = e.pool.QueryRow(ctx, `
+		SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cost_usd), 0)::float8, count(*)
+		FROM step_memo WHERE execution_id = $1`, id).Scan(&x.Usage.InputTokens, &x.Usage.OutputTokens, &x.Usage.CostUSD, &x.Usage.Calls)
 	return x, err
 }
 

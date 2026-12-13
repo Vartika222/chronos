@@ -69,10 +69,10 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 			case "complete":
 				err = e.CompleteTask(ctx, task.ID, task.FencingToken, json.RawMessage(`{"ok":true}`))
 			case "fail":
-				err = e.FailTask(ctx, task.ID, task.FencingToken, "boom", false)
+				err = e.FailTask(ctx, task.ID, task.FencingToken, "boom", false, 0)
 				wantFailed = wantFailed || last
 			case "permanent":
-				err = e.FailTask(ctx, task.ID, task.FencingToken, "bad", true)
+				err = e.FailTask(ctx, task.ID, task.FencingToken, "bad", true, 0)
 				wantFailed = true
 			case "vanish":
 				if _, err = pool.Exec(ctx, `UPDATE task SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, task.ID); err == nil {

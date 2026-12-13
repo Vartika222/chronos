@@ -26,6 +26,7 @@ type Task struct {
 	Compensates    string                     `json:"compensates,omitempty"` // set on a compensation task: the step to undo
 	Input          json.RawMessage            `json:"input"`                 // the workflow's input
 	Results        map[string]json.RawMessage `json:"results"`               // outputs of completed steps
+	Memo           map[string]json.RawMessage `json:"memo,omitempty"`        // calls this step saved on earlier attempts (SaveMemo)
 	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`
 }
 
@@ -93,40 +94,135 @@ func (e *Engine) Poll(ctx context.Context, workerID string, queues []string, wai
 	}
 }
 
-// claim leases one ready task, records the attempt and reads the payload in a single statement
-// (one round trip; a single statement is atomic, so the lease and attempt commit together).
+// leaseSQL leases the READY task chosen by its %s placeholder, records the attempt and reads the payload in
+// a single statement (one round trip; a single statement is atomic, so the lease and attempt commit
+// together). Params: worker, $2, lease TTL seconds, now.
+const leaseSQL = `
+	WITH c AS (
+		UPDATE task SET status = 'LEASED', lease_owner = $1, lease_expires_at = coalesce($4::timestamptz, now()) + make_interval(secs => $3),
+			attempt_deadline = CASE WHEN timeout_ms > 0 THEN coalesce($4::timestamptz, now()) + timeout_ms * interval '1 millisecond' END,
+			fencing_token = fencing_token + 1, attempts = attempts + 1
+		WHERE status = 'READY' AND id = (%s)
+		RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at),
+	a AS (
+		INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token, started_at)
+		SELECT id, attempts, $1, fencing_token, coalesce($4::timestamptz, now()) FROM c)
+	SELECT c.id, c.execution_id, c.queue, c.fencing_token, c.attempts, c.lease_expires_at,
+	       x.def_name, x.def_version, x.input, s.step_id,
+	       -- outputs of completed steps; they never change once written, so reading them here is safe
+	       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
+	                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}'),
+	       -- calls this step saved on earlier attempts, replayed instead of paid for again
+	       coalesce((SELECT jsonb_object_agg(m.key, m.value) FROM step_memo m
+	                 WHERE m.execution_id = c.execution_id AND m.step_id = s.step_id), '{}')
+	FROM c JOIN step_execution s ON s.id = c.step_execution_id JOIN workflow_execution x ON x.id = c.execution_id`
+
+var (
+	// pickReadySQL picks the best READY task on the queues in $2, skipping rows other claims hold.
+	pickReadySQL = fmt.Sprintf(leaseSQL, `
+		SELECT id FROM task
+		WHERE status = 'READY' AND queue = ANY($2) AND available_at <= coalesce($4::timestamptz, now())
+		ORDER BY priority DESC, available_at
+		FOR UPDATE SKIP LOCKED LIMIT 1`)
+	leaseByIDSQL = fmt.Sprintf(leaseSQL, `$2::bigint`) // the task the caller already locked
+)
+
+// claim leases one ready task, or returns nil if none is ready. With ProviderLimits set, a task
+// whose provider already has its limit of leased tasks is left READY until one finishes.
 func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*Task, error) {
+	if len(e.ProviderLimits) == 0 {
+		return e.lease(ctx, e.pool, pickReadySQL, workerID, queues)
+	}
+	for range 3 { // a lost race for a provider's last slot just tries the next task
+		t, err := e.claimLimited(ctx, workerID, queues)
+		if !errors.Is(err, errProviderFull) {
+			return t, err
+		}
+	}
+	return nil, nil
+}
+
+var errProviderFull = errors.New("provider at its concurrency limit")
+
+// claimLimited picks a task whose provider has a free slot, then re-counts that provider's leased
+// tasks under a per-provider advisory lock, so concurrent claims on any server can't overshoot it.
+func (e *Engine) claimLimited(ctx context.Context, workerID string, queues []string) (t *Task, err error) {
+	limited := make([]string, 0, len(e.ProviderLimits))
+	for p := range e.ProviderLimits {
+		limited = append(limited, p)
+	}
+	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT provider, count(*) FROM task WHERE status = 'LEASED' AND provider = ANY($1) GROUP BY provider`, limited)
+		if err != nil {
+			return err
+		}
+		full := []string{}
+		var p string
+		var n int
+		if _, err := pgx.ForEachRow(rows, []any{&p, &n}, func() error {
+			if n >= e.ProviderLimits[p] {
+				full = append(full, p)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		var id int64
+		var provider *string
+		err = tx.QueryRow(ctx, `
+			SELECT id, provider FROM task
+			WHERE status = 'READY' AND queue = ANY($1) AND available_at <= coalesce($2::timestamptz, now())
+			  AND (provider IS NULL OR provider <> ALL($3))
+			ORDER BY priority DESC, available_at
+			FOR UPDATE SKIP LOCKED LIMIT 1`, queues, e.now(), full).Scan(&id, &provider)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if limit, ok := e.ProviderLimits[deref(provider)]; ok {
+			// Held to commit; a claim that took a slot has committed before the next one counts.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('chronos.provider:' || $1, 0))`, *provider); err != nil {
+				return err
+			}
+			if n, err := e.leasedCount(ctx, tx, *provider); err != nil {
+				return err
+			} else if n >= limit {
+				return errProviderFull
+			}
+		}
+		t, err = e.lease(ctx, tx, leaseByIDSQL, workerID, id)
+		return err
+	})
+	return t, err
+}
+
+func (e *Engine) leasedCount(ctx context.Context, tx pgx.Tx, provider string) (n int, err error) {
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM task WHERE status = 'LEASED' AND provider = $1`, provider).Scan(&n)
+	return n, err
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// lease runs one of the lease statements; pick is its $2 (the queues, or the chosen task id).
+func (e *Engine) lease(ctx context.Context, q queryer, sql, workerID string, pick any) (*Task, error) {
 	t := &Task{}
 	var name string
 	var version int
-	err := e.pool.QueryRow(ctx, `
-		WITH c AS (
-			UPDATE task SET status = 'LEASED', lease_owner = $1, lease_expires_at = coalesce($4::timestamptz, now()) + make_interval(secs => $3),
-				attempt_deadline = CASE WHEN timeout_ms > 0 THEN coalesce($4::timestamptz, now()) + timeout_ms * interval '1 millisecond' END,
-				fencing_token = fencing_token + 1, attempts = attempts + 1
-			WHERE id = (
-				SELECT id FROM task
-				WHERE status = 'READY' AND queue = ANY($2) AND available_at <= coalesce($4::timestamptz, now())
-				ORDER BY priority DESC, available_at
-				FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at),
-		a AS (
-			INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token, started_at)
-			SELECT id, attempts, $1, fencing_token, coalesce($4::timestamptz, now()) FROM c)
-		SELECT c.id, c.execution_id, c.queue, c.fencing_token, c.attempts, c.lease_expires_at,
-		       x.def_name, x.def_version, x.input, s.step_id,
-		       -- outputs of completed steps; they never change once written, so reading them here is safe
-		       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
-		                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}')
-		FROM c JOIN step_execution s ON s.id = c.step_execution_id JOIN workflow_execution x ON x.id = c.execution_id`,
-		workerID, queues, e.LeaseTTL.Seconds(), e.now()).
-		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results)
+	err := q.QueryRow(ctx, sql, workerID, pick, e.LeaseTTL.Seconds(), e.now()).
+		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results, &t.Memo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	// The lease is committed; if this lookup fails, the lease simply expires and the task is retried.
+	// The lease is committed (or commits with the caller's transaction); if this lookup fails, the
+	// lease simply expires and the task is retried.
 	wf, err := e.workflow(ctx, e.pool, name, version)
 	if err != nil {
 		return nil, err

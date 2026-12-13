@@ -200,7 +200,7 @@ func TestRetryFollowsBackoff(t *testing.T) {
 
 	for i := 1; i <= 2; i++ {
 		task := poll(t, e, "w")
-		if err := e.FailTask(ctx, task.ID, task.FencingToken, fmt.Sprintf("boom %d", i), false); err != nil {
+		if err := e.FailTask(ctx, task.ID, task.FencingToken, fmt.Sprintf("boom %d", i), false, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -256,11 +256,11 @@ func TestStepFailureFailsWorkflowAndRevokesSiblings(t *testing.T) {
 	if a.StepID != "a" {
 		a, b = b, a
 	}
-	if err := e.FailTask(ctx, a.ID, a.FencingToken, "card declined", false); err != nil {
+	if err := e.FailTask(ctx, a.ID, a.FencingToken, "card declined", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	a = poll(t, e, "w1") // retry
-	if err := e.FailTask(ctx, a.ID, a.FencingToken, "card declined", false); err != nil {
+	if err := e.FailTask(ctx, a.ID, a.FencingToken, "card declined", false, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -290,7 +290,7 @@ func TestNonRetryableAndCancel(t *testing.T) {
 
 	id := start(t, e, wf)
 	task := poll(t, e, "w")
-	if err := e.FailTask(ctx, task.ID, task.FencingToken, "bad input", true); err != nil {
+	if err := e.FailTask(ctx, task.ID, task.FencingToken, "bad input", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, e, id); s != "FAILED" {

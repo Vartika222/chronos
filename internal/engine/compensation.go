@@ -45,9 +45,9 @@ func scheduleCompensation(ctx context.Context, tx pgx.Tx, x *execution, s *spec.
 	b := &pgx.Batch{}
 	b.Queue(`
 		WITH s AS (INSERT INTO step_execution (execution_id, step_id, status) VALUES ($1, $2, 'SCHEDULED') RETURNING id)
-		INSERT INTO task (step_execution_id, execution_id, queue, priority, timeout_ms, status, available_at)
-		SELECT id, $1, $3, $4, $5, 'READY', coalesce($6::timestamptz, clock_timestamp()) FROM s`,
-		x.id, s.ID+spec.CompensationSuffix, s.Queue, s.Priority, s.TimeoutMS, x.now)
+		INSERT INTO task (step_execution_id, execution_id, queue, priority, timeout_ms, status, available_at, provider)
+		SELECT id, $1, $3, $4, $5, 'READY', coalesce($6::timestamptz, clock_timestamp()), nullif($7, '') FROM s`,
+		x.id, s.ID+spec.CompensationSuffix, s.Queue, s.Priority, s.TimeoutMS, x.now, s.Provider)
 	b.Queue(appendEventSQL, x.id, "COMPENSATION_SCHEDULED", map[string]any{"step_id": s.ID, "activity": s.Compensate}, x.now)
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err

@@ -44,3 +44,6 @@ jobs:
       - run: chaos/kill_worker.sh
         env:
           DATABASE_URL: postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable
+      - run: chaos/kill_agent.sh
+        env:
+          DATABASE_URL: postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable

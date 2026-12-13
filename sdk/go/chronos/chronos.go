@@ -129,11 +129,33 @@ type Execution struct {
 	Status string                     `json:"status"`
 	Output map[string]json.RawMessage `json:"output"`
 	Error  string                     `json:"error"`
-	Steps  []struct {
+	Usage  struct {
+		Usage
+		Calls int `json:"calls"`
+	} `json:"usage"` // what the calls saved with Remember cost, over the whole run
+	Steps []struct {
 		StepID  string `json:"step_id"`
 		Status  string `json:"status"`
 		Attempt int    `json:"attempt"`
 	} `json:"steps"`
+}
+
+// Blob returns a large step output stored by the server, by the id in its {"$blob": id} reference.
+func (c *Client) Blob(ctx context.Context, id string) (json.RawMessage, error) {
+	var b json.RawMessage
+	_, err := c.do(ctx, "GET", "/v1/blobs/"+id, nil, nil, &b)
+	return b, err
+}
+
+// Resolve returns raw, or, if raw is a {"$blob": id} reference to a large output, the output itself.
+func (c *Client) Resolve(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var ref struct {
+		Blob string `json:"$blob"`
+	}
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &ref) != nil || ref.Blob == "" {
+		return raw, nil
+	}
+	return c.Blob(ctx, ref.Blob)
 }
 
 func (c *Client) GetExecution(ctx context.Context, id string) (*Execution, error) {
@@ -154,7 +176,65 @@ type Task struct {
 	Compensates    string                     `json:"compensates,omitempty"` // on a compensation: the step to undo (IdempotencyKey is that step's key)
 	Input          json.RawMessage            `json:"input"`
 	Results        map[string]json.RawMessage `json:"results"`
+	Memo           map[string]json.RawMessage `json:"memo,omitempty"` // calls saved by earlier attempts of this step; use Remember
 	LeaseExpiresAt time.Time                  `json:"lease_expires_at"`
+
+	client *Client
+	mu     sync.Mutex // guards Memo
+}
+
+// Result decodes the output of completed step into out, fetching it if it was stored as a blob.
+func (t *Task) Result(ctx context.Context, step string, out any) error {
+	raw, ok := t.Results[step]
+	if !ok {
+		return fmt.Errorf("chronos: step %q has no result", step)
+	}
+	raw, err := t.client.Resolve(ctx, raw)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// Usage is what one call cost. Remember saves it with the call's result; the execution's usage
+// adds them up, including calls made by attempts that died before reporting.
+type Usage struct {
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
+}
+
+// Remember returns the result this step saved under key on an earlier attempt, or else runs call,
+// saves its result and usage, and returns it. Wrap each expensive call that should never be paid
+// for twice, such as an LLM request, so a step retried after a crash replays the calls it already
+// made. Keys must come out the same on every attempt, e.g. "llm-1", "llm-2" in call order. If the
+// save fails (an error wrapping a 409 means the lease was lost), the result is not returned.
+func Remember[T any](ctx context.Context, t *Task, key string, call func(context.Context) (T, Usage, error)) (T, error) {
+	var out T
+	t.mu.Lock()
+	raw, ok := t.Memo[key]
+	t.mu.Unlock()
+	if ok {
+		return out, json.Unmarshal(raw, &out)
+	}
+	v, u, err := call(ctx)
+	if err != nil {
+		return out, err
+	}
+	var resp struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if _, err := t.client.do(ctx, "POST", "/v1/tasks/"+strconv.FormatInt(t.ID, 10)+"/memo", nil,
+		map[string]any{"fencing_token": t.FencingToken, "key": key, "value": v, "usage": u}, &resp); err != nil {
+		return out, fmt.Errorf("chronos: save %q: %w", key, err)
+	}
+	t.mu.Lock()
+	if t.Memo == nil {
+		t.Memo = map[string]json.RawMessage{}
+	}
+	t.Memo[key] = resp.Value
+	t.mu.Unlock()
+	return out, json.Unmarshal(resp.Value, &out) // the saved value: another attempt's, if it saved first
 }
 
 // Handler runs one activity. Its return value becomes the step's output (JSON-encoded).
@@ -166,6 +246,17 @@ func (e nonRetryable) Unwrap() error { return e.error }
 
 // NonRetryable marks an error so the step fails at once instead of being retried.
 func NonRetryable(err error) error { return nonRetryable{err} }
+
+type retryAfter struct {
+	error
+	d time.Duration
+}
+
+func (e retryAfter) Unwrap() error { return e.error }
+
+// RetryAfter marks an error so the step is retried after d instead of its backoff, e.g. when a
+// provider answers 429 with Retry-After. The attempt still counts toward max_attempts.
+func RetryAfter(err error, d time.Duration) error { return retryAfter{err, d} }
 
 // Worker polls queues and runs handlers keyed by activity name.
 type Worker struct {
@@ -216,6 +307,7 @@ func (w *Worker) loop(ctx context.Context) {
 }
 
 func (w *Worker) run(ctx context.Context, t *Task) {
+	t.client = w.Client
 	log := w.Log.With("task", t.ID, "execution", t.ExecutionID, "step", t.StepID, "attempt", t.Attempt)
 	hctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -238,6 +330,9 @@ func (w *Worker) run(ctx context.Context, t *Task) {
 	if err != nil {
 		report["error"] = err.Error()
 		report["non_retryable"] = errors.As(err, new(nonRetryable))
+		if ra := (retryAfter{}); errors.As(err, &ra) {
+			report["retry_after_ms"] = ra.d.Milliseconds()
+		}
 	} else {
 		report["output"] = out
 	}

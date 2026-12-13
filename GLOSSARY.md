@@ -15,3 +15,12 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 **Clock**: where "now" comes from: Postgres `now()` in production, or a fake clock in tests (ADR 0004).
 
 **Compensation**: the undo of a step (a refund for a charge), named by the step's `compensate` field. When an execution fails or times out it becomes `COMPENSATING` and runs the compensation of every step that started, newest first, as ordinary tasks; then it ends `FAILED`/`TIMED_OUT`, or `COMPENSATION_FAILED` if one gave up (ADR 0005). Lives in `internal/engine/compensation.go`.
+
+**Saved call**: the result of one expensive call (an LLM request) that a step's worker saved under a key, with what it cost (`POST /v1/tasks/{id}/memo`, `chronos.Remember`). A retry of the step gets its saved calls back and replays them instead of paying again (ADR 0006). Stored in `step_memo`; lives in `internal/engine/memo.go`.
+
+**Usage**: what a saved call cost: input and output tokens and dollars. An execution's usage is the sum over its saved calls.
+
+**Provider**: the external service an activity step calls (`provider` field, e.g. `anthropic`). `CHRONOS_PROVIDER_LIMITS` caps how many of a provider's tasks are leased at once, across all workers and servers.
+
+**Blob**: a step output over 64 KiB, stored once and referenced as `{"$blob": id}` so claims stay small. Lives in `internal/engine/blob.go`.
+
