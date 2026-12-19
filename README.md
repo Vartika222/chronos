@@ -33,6 +33,31 @@ curl -X POST localhost:8080/v1/executions/<id>/signals -H 'Idempotency-Key: hook
 
 Optional `CHRONOS_API_KEY` makes every `/v1` call require `Authorization: Bearer <key>`.
 
+## UI
+
+`chronos-server` serves a web console at [localhost:8080/ui/](http://localhost:8080/ui/) (`/` redirects there). It is embedded with `go:embed`, so build it before building the server:
+
+```bash
+npm --prefix ui ci && npm --prefix ui run build
+go run ./cmd/chronos-server
+```
+
+- **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. The deck is a solid 3D object with its controls on the face. Scrolling pins it, carries it to the centre for a beat and then to the left, with the passages on the right, and scrubs the tape while four short passages explain how Chronos records (still, stacked text on narrow screens or with reduced motion). Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
+- **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
+- **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
+- **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
+
+If the server has `CHRONOS_API_KEY`, the console asks for it on the first 401 and keeps it in the browser's `localStorage`.
+
+For UI work, run the server on :8080 and the Vite dev server, which proxies `/v1` to it:
+
+```bash
+npm --prefix ui run dev     # http://localhost:5173/ui/
+npm --prefix ui test        # Vitest component tests
+```
+
+The console reads `GET /v1/executions?status=&workflow=&limit=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+
 ## Test
 
 With Docker running, tests start their own Postgres 17 (Testcontainers) and give each test a fresh database:
@@ -71,6 +96,7 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `sdk/python` | Python client and worker SDK |
 | `cmd/chronos-mcp` | MCP server: start, inspect and signal executions from Claude Desktop or any MCP client |
 | `examples/pyagent` | Pydantic AI research agent as a workflow, plus the stdio MCP demo |
+| `ui` | Web console (React, TanStack Query, React Flow), embedded into `chronos-server` |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
 | `docs` | Design doc, build plan, ADRs, benchmarks |

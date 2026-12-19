@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -36,7 +37,10 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("POST /v1/workflows", s.registerWorkflow)
 	v1.HandleFunc("GET /v1/workflows/{name}/versions/{v}", s.getWorkflow)
 	v1.HandleFunc("POST /v1/workflows/{name}/executions", s.startExecution)
+	v1.HandleFunc("GET /v1/executions", s.listExecutions)
+	v1.HandleFunc("GET /v1/executions/counts", s.countExecutions)
 	v1.HandleFunc("GET /v1/executions/{id}", s.getExecution)
+	v1.HandleFunc("GET /v1/executions/{id}/attempts", s.attempts)
 	v1.HandleFunc("GET /v1/executions/{id}/history", s.history)
 	v1.HandleFunc("POST /v1/executions/{id}/cancel", s.cancel)
 	v1.HandleFunc("POST /v1/executions/{id}/signals", s.signal)
@@ -111,6 +115,44 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	if id, ok := s.execID(w, r); ok {
 		h, err := s.e.History(r.Context(), id)
 		s.reply(w, r, h, err)
+	}
+}
+
+// listExecutions serves ?status=&workflow=&limit= (limit 1-500, default 100), newest first.
+func (s *server) listExecutions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 100
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > 500 {
+			s.reply(w, r, nil, fmt.Errorf("%w: limit must be 1-500", engine.ErrInvalid))
+			return
+		}
+		limit = n
+	}
+	xs, err := s.e.ListExecutions(r.Context(), q.Get("status"), q.Get("workflow"), limit)
+	s.reply(w, r, xs, err)
+}
+
+// countExecutions serves {"STATUS": n, ...}; ?since=<RFC 3339 time> counts only executions created since then.
+func (s *server) countExecutions(w http.ResponseWriter, r *http.Request) {
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			s.reply(w, r, nil, fmt.Errorf("%w: since must be an RFC 3339 time", engine.ErrInvalid))
+			return
+		}
+		since = t
+	}
+	counts, err := s.e.CountExecutions(r.Context(), since)
+	s.reply(w, r, counts, err)
+}
+
+func (s *server) attempts(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok {
+		a, err := s.e.Attempts(r.Context(), id)
+		s.reply(w, r, a, err)
 	}
 }
 

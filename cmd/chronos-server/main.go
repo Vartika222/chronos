@@ -19,6 +19,7 @@ import (
 	"chronos/db"
 	"chronos/internal/api"
 	"chronos/internal/engine"
+	"chronos/ui"
 )
 
 func main() {
@@ -53,7 +54,11 @@ func run(log *slog.Logger) error {
 	}
 	go e.Run(ctx)
 
-	srv := &http.Server{Addr: addr, Handler: api.Handler(e, log, os.Getenv("CHRONOS_API_KEY")), ReadHeaderTimeout: 10 * time.Second,
+	mux := http.NewServeMux()
+	mux.Handle("/", api.Handler(e, log, os.Getenv("CHRONOS_API_KEY")))
+	mux.Handle("/ui/", ui.Handler()) // static files only; the console calls /v1 with the key the user enters
+	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		// Request contexts end on SIGTERM, so open long-polls return at once instead of stalling shutdown.
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {
