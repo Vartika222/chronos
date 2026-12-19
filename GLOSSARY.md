@@ -6,6 +6,8 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 
 **Execution lifecycle**: an execution's statuses (`RUNNING`, `COMPENSATING`, `COMPLETED`, `FAILED`, `TIMED_OUT`, `CANCELLED`, `COMPENSATION_FAILED`) and every move between them. It is the only code that changes an execution's status, and each move writes the status once along with its `WORKFLOW_<status>` event. A Transition asks it whether a change is allowed (`mayChange`) and calls it to `end`, `complete`, or finish compensating an execution. Lives in `internal/engine/lifecycle.go`.
 
+**Step lifecycle**: a step's statuses (`PENDING`, `SCHEDULED`, `WAITING`, `COMPLETED`, `FAILED`, `CANCELLED`), its task's (`READY`, `LEASED`, `DONE`, `CANCELLED`), and every move between them made inside a Transition: create, schedule, wait, complete, requeue, give up, cancel. It is the only code that writes those rows there, and each move writes its status along with its history event. Every move out of `LEASED` bumps the task's fencing token, and every newly ready task is counted for the post-commit wake-up. Its functions only queue SQL onto the caller's batch. The claim and heartbeat (dispatcher.go) are outside it. Lives in `internal/engine/steps.go`.
+
 **Timer**: a durable wait, stored as a row in `timer`. A timer step's wait has kind `STEP`, and a workflow deadline has kind `DEADLINE`. Any server fires a due timer in a Transition that re-checks it under the execution lock, so it fires once.
 
 **Signal**: an external event delivered to an execution by name (`POST /v1/executions/{id}/signals`). It is buffered until a `signal-wait` step with that name is waiting, then completes that step with the signal's payload as its output.

@@ -411,3 +411,71 @@ func TestWakeUpPassedOnWhenClaimingAnotherQueue(t *testing.T) {
 		}
 	}
 }
+
+// Every move out of LEASED bumps the fencing token, so the status check is never the only guard,
+// and the worker that held the lease is rejected afterwards.
+func TestEveryMoveOutOfLeasedBumpsToken(t *testing.T) {
+	e, pool := newEngine(t)
+	ctx := context.Background()
+	start(t, e, spec.Workflow{Name: "fence", Steps: []spec.Step{
+		{ID: "a", Queue: "q", Retry: fastRetry(2)},
+		{ID: "b", Queue: "q", DependsOn: []string{"a"}, Retry: fastRetry(1)},
+	}})
+	moved := func(task *engine.Task, move string) {
+		t.Helper()
+		var token int64
+		if err := pool.QueryRow(ctx, `SELECT fencing_token FROM task WHERE id = $1`, task.ID).Scan(&token); err != nil {
+			t.Fatal(err)
+		}
+		if token <= task.FencingToken {
+			t.Errorf("%s: token %d after the move, want > %d", move, token, task.FencingToken)
+		}
+		if _, err := e.Heartbeat(ctx, task.ID, task.FencingToken); !errors.Is(err, engine.ErrStaleToken) {
+			t.Errorf("%s: old holder's heartbeat err = %v, want ErrStaleToken", move, err)
+		}
+	}
+
+	task := poll(t, e, "w")
+	if err := e.FailTask(ctx, task.ID, task.FencingToken, "flaky", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	moved(task, "requeue")
+	task = poll(t, e, "w")
+	if err := e.CompleteTask(ctx, task.ID, task.FencingToken, nil); err != nil {
+		t.Fatal(err)
+	}
+	moved(task, "complete")
+	task = poll(t, e, "w")
+	if err := e.FailTask(ctx, task.ID, task.FencingToken, "fatal", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	moved(task, "give up")
+}
+
+// A retry with no delay wakes an idle poller at once instead of leaving the task for PollRecheck.
+func TestImmediateRetryWakesIdlePoller(t *testing.T) {
+	e, _ := newEngine(t)
+	e.PollRecheck = time.Minute // only a wake-up can deliver the retry in time
+	ctx := context.Background()
+	start(t, e, spec.Workflow{Name: "now", Steps: []spec.Step{{ID: "s", Queue: "q",
+		Retry: &spec.RetryPolicy{MaxAttempts: 2, BackoffCoefficient: 1}}}})
+	task := poll(t, e, "w1")
+
+	got := make(chan *engine.Task, 1)
+	go func() {
+		next, _ := e.Poll(ctx, "w2", []string{"q"}, 5*time.Second)
+		got <- next
+	}()
+	time.Sleep(200 * time.Millisecond) // let w2 go idle
+	if err := e.FailTask(ctx, task.ID, task.FencingToken, "flaky", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case next := <-got:
+		if next == nil || next.Attempt != 2 {
+			t.Fatalf("w2 got %+v, want attempt 2", next)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the retry was stranded until PollRecheck")
+	}
+}

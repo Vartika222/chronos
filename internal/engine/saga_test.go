@@ -134,6 +134,10 @@ func TestCompensationGivesUpRunsRestAndFlags(t *testing.T) {
 	if err := e.FailTask(ctx, release.ID, release.FencingToken, "warehouse offline", true, 0); err != nil {
 		t.Fatal(err)
 	}
+	// The saga keeps running, so nothing else releases the given-up task: its old holder is fenced off.
+	if _, err := e.Heartbeat(ctx, release.ID, release.FencingToken); !errors.Is(err, engine.ErrStaleToken) {
+		t.Fatalf("heartbeat after giving up: err = %v, want ErrStaleToken", err)
+	}
 	refund := pollQ(t, e)
 	if refund.Compensates != "charge" {
 		t.Fatalf("second compensation = %+v", refund)

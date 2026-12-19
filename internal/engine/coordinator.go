@@ -148,32 +148,21 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 			}
 			switch s.Kind() {
 			case spec.Activity:
-				b.Queue(`
-					WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
-					INSERT INTO task (step_execution_id, execution_id, queue, priority, timeout_ms, status, available_at, provider)
-					SELECT id, $1, $3, $4, $5, 'READY', coalesce($6::timestamptz, clock_timestamp()), nullif($7, '') FROM s`, // statement time, not transaction start: closer to when it becomes claimable
-					x.id, s.ID, s.Queue, s.Priority, s.TimeoutMS, x.now, s.Provider)
-				b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue}, x.now)
-				if x.ready == nil {
-					x.ready = map[string]int{}
-				}
-				x.ready[s.Queue]++
+				scheduleActivity(b, x, s)
 			case spec.Timer:
+				waitStep(b, x, s)
 				b.Queue(`
-					WITH s AS (UPDATE step_execution SET status = 'WAITING' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
 					INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
-					SELECT $1, id, 'STEP', coalesce($3::timestamptz, now()) + make_interval(secs => $4::float8) FROM s`,
-					x.id, s.ID, x.now, float64(s.DurationMS)/1000)
-				b.Queue(appendEventSQL, x.id, "STEP_WAITING", map[string]any{"step_id": s.ID, "timer_ms": s.DurationMS}, x.now)
+					SELECT $1, id, 'STEP', coalesce($3::timestamptz, now()) + make_interval(secs => $4::float8)
+					FROM step_execution WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID, x.now, float64(s.DurationMS)/1000)
 			case spec.SignalWait:
-				b.Queue(`UPDATE step_execution SET status = 'WAITING' WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID)
+				waitStep(b, x, s)
 				if s.TimeoutMS > 0 { // an approval that expires: the step fails if no signal arrives in time
 					b.Queue(`
 						INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
 						SELECT $1, id, 'SIGNAL_TIMEOUT', coalesce($3::timestamptz, now()) + $4 * interval '1 millisecond'
 						FROM step_execution WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID, x.now, s.TimeoutMS)
 				}
-				b.Queue(appendEventSQL, x.id, "STEP_WAITING", map[string]any{"step_id": s.ID, "signal": s.Signal, "timeout_ms": s.TimeoutMS}, x.now)
 				signalWaits = append(signalWaits, s)
 			}
 		}
@@ -204,12 +193,9 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 // completeWaitingStep completes a timer or signal-wait step with output, cancelling its expiry timer if any.
 func completeWaitingStep(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, stepID string, output any, by string) error {
 	b := &pgx.Batch{}
-	b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2 WHERE id = $1 AND status = 'WAITING'`, stepExecID, output)
 	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE step_execution_id = $1 AND status = 'PENDING'`, stepExecID)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
-	return appendEvent(ctx, tx, x, "STEP_COMPLETED", map[string]any{"step_id": stepID, "by": by})
+	completeWaiting(b, x, stepExecID, stepID, output, by)
+	return tx.SendBatch(ctx, b).Close()
 }
 
 // CompleteTask records a successful attempt; an output over BlobThreshold is stored as a blob and
@@ -231,12 +217,8 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 			}
 			out = ref
 		}
-		// One round trip for the four writes; still inside the transaction, so still all-or-nothing.
 		b := &pgx.Batch{}
-		b.Queue(`UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, t.id)
-		b.Queue(endAttemptSQL, t.id, t.attempts, "COMPLETED", "", x.now)
-		b.Queue(`UPDATE step_execution SET status = 'COMPLETED', output = $2, attempt = $3, error = NULL WHERE id = $1`, t.stepExecID, out, t.attempts)
-		b.Queue(appendEventSQL, x.id, "STEP_COMPLETED", map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker}, x.now)
+		completeAttempt(b, x, t, out)
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
@@ -269,56 +251,21 @@ func (e *Engine) Cancel(ctx context.Context, execID string) error {
 	})
 }
 
-// endAttemptSQL takes (task id, attempt no, result, error, now).
-const endAttemptSQL = `UPDATE attempt SET ended_at = coalesce($5::timestamptz, now()), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`
-
-func endAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *taskRow, result, msg string) error {
-	_, err := tx.Exec(ctx, endAttemptSQL, t.id, t.attempts, result, msg, x.now)
-	return err
-}
-
 // failAttempt ends the current attempt (FAILED, LEASE_EXPIRED or TIMED_OUT) and either requeues
 // the task after a backoff (retryAfter, if positive) or fails the step and the workflow.
 func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *taskRow, result, msg string, nonRetryable bool, retryAfter time.Duration) error {
-	if err := endAttempt(ctx, tx, x, t, result, msg); err != nil {
-		return err
-	}
 	policy := t.step.RetryPolicy()
-	evt := map[string]any{"step_id": t.stepID, "attempt": t.attempts, "worker_id": t.worker, "error": msg}
-	evtType := map[string]string{"FAILED": "ATTEMPT_FAILED", "LEASE_EXPIRED": "LEASE_EXPIRED", "TIMED_OUT": "ATTEMPT_TIMED_OUT"}[result]
-
+	b := &pgx.Batch{}
 	if !nonRetryable && t.attempts < policy.MaxAttempts {
 		delay := policy.Backoff(t.attempts)
 		if retryAfter > 0 {
 			delay = retryAfter
 		}
-		evt["retry_in_ms"] = delay.Milliseconds()
-		if _, err := tx.Exec(ctx, `
-			UPDATE task SET status = 'READY', lease_owner = NULL, lease_expires_at = NULL,
-				fencing_token = fencing_token + 1, attempt_deadline = NULL,
-				available_at = coalesce($3::timestamptz, now()) + make_interval(secs => $2)
-			WHERE id = $1`, t.id, delay.Seconds(), x.now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE step_execution SET attempt = $2, error = $3 WHERE id = $1`, t.stepExecID, t.attempts, msg); err != nil {
-			return err
-		}
-		if delay == 0 {
-			x.ready = map[string]int{t.step.Queue: 1} // a delayed retry is found by PollRecheck instead
-		}
-		return appendEvent(ctx, tx, x, evtType, evt)
+		requeue(b, x, t, result, msg, delay)
+		return tx.SendBatch(ctx, b).Close()
 	}
-
-	if _, err := tx.Exec(ctx, `UPDATE task SET status = 'DONE', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1 WHERE id = $1`, t.id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'FAILED', attempt = $2, error = $3 WHERE id = $1`, t.stepExecID, t.attempts, msg); err != nil {
-		return err
-	}
-	if err := appendEvent(ctx, tx, x, evtType, evt); err != nil {
-		return err
-	}
-	if err := appendEvent(ctx, tx, x, "STEP_FAILED", map[string]any{"step_id": t.stepID, "attempts": t.attempts}); err != nil {
+	giveUp(b, x, t, result, msg)
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
 	if t.compensates != "" { // a compensation gave up: run the rest, then flag the execution

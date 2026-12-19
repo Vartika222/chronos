@@ -84,13 +84,9 @@ func (e *Engine) FireTimersOnce(ctx context.Context) (int, error) {
 // delivered signal cancels the timer), and with it the execution, which compensates as usual.
 func expireSignalWait(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, s *spec.Step) error {
 	msg := fmt.Sprintf("step %s: no %q signal within %d ms", s.ID, s.Signal, s.TimeoutMS)
-	if _, err := tx.Exec(ctx, `UPDATE step_execution SET status = 'FAILED', error = $2 WHERE id = $1 AND status = 'WAITING'`, stepExecID, msg); err != nil {
-		return err
-	}
-	if err := appendEvent(ctx, tx, x, "SIGNAL_TIMED_OUT", map[string]any{"step_id": s.ID, "signal": s.Signal}); err != nil {
-		return err
-	}
-	if err := appendEvent(ctx, tx, x, "STEP_FAILED", map[string]any{"step_id": s.ID, "attempts": 0}); err != nil {
+	b := &pgx.Batch{}
+	failWaiting(b, x, stepExecID, s, msg)
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
 	return end(ctx, tx, x, StatusFailed, msg)

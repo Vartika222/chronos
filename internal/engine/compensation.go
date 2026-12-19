@@ -40,25 +40,6 @@ func nextCompensation(ctx context.Context, tx pgx.Tx, x *execution) (*spec.Step,
 	return x.wf.Step(id), err
 }
 
-// scheduleCompensation makes s's compensation a READY task on s's queue.
-func scheduleCompensation(ctx context.Context, tx pgx.Tx, x *execution, s *spec.Step) error {
-	b := &pgx.Batch{}
-	b.Queue(`
-		WITH s AS (INSERT INTO step_execution (execution_id, step_id, status) VALUES ($1, $2, 'SCHEDULED') RETURNING id)
-		INSERT INTO task (step_execution_id, execution_id, queue, priority, timeout_ms, status, available_at, provider)
-		SELECT id, $1, $3, $4, $5, 'READY', coalesce($6::timestamptz, clock_timestamp()), nullif($7, '') FROM s`,
-		x.id, s.ID+spec.CompensationSuffix, s.Queue, s.Priority, s.TimeoutMS, x.now, s.Provider)
-	b.Queue(appendEventSQL, x.id, "COMPENSATION_SCHEDULED", map[string]any{"step_id": s.ID, "activity": s.Compensate}, x.now)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
-	if x.ready == nil {
-		x.ready = map[string]int{}
-	}
-	x.ready[s.Queue]++
-	return nil
-}
-
 // compensateNext schedules the next compensation of a COMPENSATING execution, or, when none is
 // left, ends it (lifecycle.go).
 func compensateNext(ctx context.Context, tx pgx.Tx, x *execution) error {
@@ -67,7 +48,9 @@ func compensateNext(ctx context.Context, tx pgx.Tx, x *execution) error {
 		return err
 	}
 	if s != nil {
-		return scheduleCompensation(ctx, tx, x, s)
+		b := &pgx.Batch{}
+		scheduleCompensation(b, x, s)
+		return tx.SendBatch(ctx, b).Close()
 	}
 	return compensated(ctx, tx, x)
 }

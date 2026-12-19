@@ -73,21 +73,14 @@ func end(ctx context.Context, tx pgx.Tx, x *execution, status Status, reason str
 	}
 	b := &pgx.Batch{}
 	b.Queue(`UPDATE workflow_execution SET status = $2, end_status = $3, error = $4 WHERE id = $1`, x.id, next, endStatus, reason)
-	b.Queue(`UPDATE attempt a SET ended_at = coalesce($2::timestamptz, now()), result = 'CANCELLED' FROM task t
-	         WHERE a.task_id = t.id AND t.execution_id = $1 AND a.ended_at IS NULL`, x.id, x.now)
-	b.Queue(`UPDATE task SET status = 'CANCELLED', lease_owner = NULL, lease_expires_at = NULL, fencing_token = fencing_token + 1
-	         WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, x.id)
-	b.Queue(`UPDATE step_execution SET status = 'CANCELLED' WHERE execution_id = $1 AND status IN ('PENDING', 'SCHEDULED', 'WAITING')`, x.id)
+	cancelSteps(b, x)
 	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id)
 	b.Queue(appendEventSQL, x.id, "WORKFLOW_"+next, evt, x.now)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
+	if undo != nil {
+		scheduleCompensation(b, x, undo)
 	}
 	x.status = next // so the transition knows not to advance
-	if undo != nil {
-		return scheduleCompensation(ctx, tx, x, undo)
-	}
-	return nil
+	return tx.SendBatch(ctx, b).Close()
 }
 
 // compensated ends a COMPENSATING execution, once no compensation is left, with its end_status.

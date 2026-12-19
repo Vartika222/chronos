@@ -75,17 +75,12 @@ func (e *Engine) newExecution(workflow string, version int, input any, timeout t
 			workflow, version, input, now, timeout.Seconds()).Scan(&x.id, &deadline); err != nil {
 			return nil, nil, err
 		}
+		b := &pgx.Batch{}
 		if deadline != nil {
-			if _, err := tx.Exec(ctx, `INSERT INTO timer (execution_id, kind, fire_at) VALUES ($1, 'DEADLINE', $2)`, x.id, *deadline); err != nil {
-				return nil, nil, err
-			}
+			b.Queue(`INSERT INTO timer (execution_id, kind, fire_at) VALUES ($1, 'DEADLINE', $2)`, x.id, *deadline)
 		}
-		stepIDs := make([]string, len(wf.Steps))
-		for i, s := range wf.Steps {
-			stepIDs[i] = s.ID
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO step_execution (execution_id, step_id, status) SELECT $1, unnest($2::text[]), 'PENDING'`, x.id, stepIDs)
-		return x, nil, err
+		createSteps(b, x)
+		return x, nil, tx.SendBatch(ctx, b).Close()
 	}
 }
 
