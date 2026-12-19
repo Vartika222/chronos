@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -49,6 +50,11 @@ type Engine struct {
 	// shortcut: per-server config, so every server must be given the same limits; move to a table if they need to change live.
 	ProviderLimits map[string]int
 
+	// Tracer, if set, receives one span per ended attempt and one per saved LLM call. Set it before Run.
+	Tracer trace.Tracer
+
+	metrics *metrics
+
 	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
 	seen sync.Map // worker id -> seenWorker: last registry write from Poll
 
@@ -60,11 +66,13 @@ type Engine struct {
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
-	return &Engine{
+	e := &Engine{
 		pool: pool, log: log,
 		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second, TimerInterval: 500 * time.Millisecond,
 		id: rand.Text(), pending: map[string]int{}, notify: make(chan struct{}, 1),
 	}
+	e.metrics = newMetrics(e)
+	return e
 }
 
 // Clock supplies "now". See Engine.Clock.

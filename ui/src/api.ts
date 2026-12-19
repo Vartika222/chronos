@@ -11,6 +11,25 @@ export interface ExecutionSummary {
   error?: string
   created_at: string
   updated_at: string
+  retry_of?: string // the run this one retries
+  cost_usd: number // what its saved LLM calls cost
+}
+
+export interface Usage {
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  calls?: number
+}
+
+/** What one step's saved calls to one model cost, across all its attempts. */
+export interface StepCost {
+  step_id: string
+  model: string
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
 }
 
 export interface StepState {
@@ -26,6 +45,9 @@ export interface Execution extends ExecutionSummary {
   input: unknown
   output: unknown
   steps: StepState[]
+  usage: Usage
+  costs: StepCost[]
+  retried_by?: string // the run that retries this one
 }
 
 export interface Attempt {
@@ -34,7 +56,7 @@ export interface Attempt {
   worker_id: string
   started_at: string
   ended_at: string | null
-  result?: 'COMPLETED' | 'FAILED' | 'LEASE_EXPIRED' | 'CANCELLED'
+  result?: 'COMPLETED' | 'FAILED' | 'LEASE_EXPIRED' | 'TIMED_OUT' | 'CANCELLED'
   error?: string
 }
 
@@ -98,6 +120,8 @@ const LIVE_MS = 2000
 export const isTerminal = (s?: string) => !!s && s !== 'RUNNING' && s !== 'COMPENSATING'
 /** Cancel (and signals) answer 409 while compensating, so only a RUNNING execution can be cancelled. */
 export const cancellable = (s?: string) => s === 'RUNNING'
+/** A run that ended without completing can be retried: a new run of the same version and input. */
+export const retryable = (s?: string) => !!s && isTerminal(s) && s !== 'COMPLETED'
 
 export function useExecutions(status: string, workflow: string, limit?: number) {
   const q = new URLSearchParams()
@@ -156,6 +180,16 @@ export function useCancel(id: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api<{ status: string }>(`/v1/executions/${id}/cancel`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries(),
+  })
+}
+
+/** Starts (or, if one exists, returns) the run that retries id, then opens it. */
+export function useRetry(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<{ id: string }>(`/v1/executions/${id}/retry`, { method: 'POST' }),
+    onSuccess: (r) => (location.hash = `#/executions/${r.id}`),
     onSettled: () => qc.invalidateQueries(),
   })
 }

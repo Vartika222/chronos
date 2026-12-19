@@ -20,7 +20,11 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 
 **Saved call**: the result of one expensive call (an LLM request) that a step's worker saved under a key, with what it cost (`POST /v1/tasks/{id}/memo`, `chronos.Remember`). A retry of the step gets its saved calls back and replays them instead of paying again (ADR 0006). Stored in `step_memo`; lives in `internal/engine/memo.go`.
 
-**Usage**: what a saved call cost: input and output tokens and dollars. An execution's usage is the sum over its saved calls.
+**Usage**: what a saved call cost: input and output tokens and dollars, and the model it used. An execution's usage is the sum over its saved calls; its cost view splits that by step and model.
+
+**Run retry**: a new execution of a run that ended without completing, with the same workflow version, input and timeout (`POST /v1/executions/{id}/retry`). `retry_of` links the new run to the old one. A run is retried at most once. Not to be confused with a step's retries, which are attempts within one run.
+
+**Execution trace**: the OpenTelemetry trace of one run: a span per attempt and a child span per saved call. Its trace id is the execution id. Lives in `internal/engine/observe.go`, with the metrics.
 
 **Provider**: the external service an activity step calls (`provider` field, e.g. `anthropic`). `CHRONOS_PROVIDER_LIMITS` caps how many of a provider's tasks are leased at once, across all workers and servers.
 

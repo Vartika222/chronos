@@ -16,7 +16,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 6 Side-effect safety | Done | 40 orders against the [demo payment service](examples/payment) while workers die mid-charge, report twice and report late: every completed order is charged once, every failed one is refunded or voided ([saga_test.go](internal/engine/saga_test.go)); Saga compensation ([ADR 0005](docs/adr/0005-saga-compensates-started-steps.md)); API `Idempotency-Key`; runs keep the workflow version they started on |
 | 7 AI agent workloads | Done | [chaos/kill_agent.sh](chaos/kill_agent.sh): SIGKILL a research agent's worker mid-run; runs resume from their saved LLM calls, no finished call is paid twice, 429s retry after `Retry-After`, and every call's tokens and cost are recorded ([example](examples/agent), [test](examples/agent/main_test.go), [ADR 0006](docs/adr/0006-agent-runs-save-calls-inside-one-step.md)); per-provider concurrency limits; large outputs stored by reference; approvals that expire |
 | 8 Python SDK and MCP server | Done | An MCP client starts a workflow, sees it waiting for a human, approves it and watches it complete ([test](cmd/chronos-mcp/main_test.go)); [mcp_demo.py](examples/pyagent/mcp_demo.py) does the same through the real `chronos-mcp` binary over stdio against a [Pydantic AI agent](examples/pyagent) whose model calls are saved in Chronos; [Python SDK](sdk/python) with tests against a real server |
-| 9–12 | Not started (web UI started early, on its own branch) | |
+| 9 Observability and UI | Done | An operator finds a failed step, its error and its LLM cost from the console, then retries the run ([operator.test.tsx](ui/src/operator.test.tsx), [screenshots](docs/phase9)); one trace span per attempt and per saved LLM call, with the execution id as the trace id ([observe_test.go](internal/engine/observe_test.go)); Prometheus metrics, a provisioned Grafana dashboard with two SLOs, Jaeger |
+| 10–12 | Not started | |
 
 ## Run it
 
@@ -44,7 +45,8 @@ go run ./cmd/chronos-server
 
 - **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. The deck is a solid 3D object with its controls on the face. Scrolling pins it, carries it to the centre for a beat and then to the left, with the passages on the right, and scrubs the tape while four short passages explain how Chronos records (still, stacked text on narrow screens or with reduced motion). Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
 - **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
-- **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), the raw history events, input and output, and a two-step Cancel.
+- **Executions:** each row also shows what the run's LLM calls cost, and marks runs that are retries.
+- **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), LLM cost per step and model, the raw history events, input and output, a two-step Cancel, and Retry for a run that ended without completing.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
 
 If the server has `CHRONOS_API_KEY`, the console asks for it on the first 401 and keeps it in the browser's `localStorage`.
@@ -56,7 +58,23 @@ npm --prefix ui run dev     # http://localhost:5173/ui/
 npm --prefix ui test        # Vitest component tests
 ```
 
-The console reads `GET /v1/executions?status=&workflow=&limit=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+The console reads `GET /v1/executions?status=&workflow=&limit=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints, and sends `POST /v1/executions/{id}/retry`. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+
+**Retry** starts a new run of the same workflow version with the same input and timeout; the new run's `retry_of` names the old one, and the old one's `retried_by` names the new one. A run is retried at most once: retrying it again returns the same new run. Running and completed runs answer 409. Signals are not carried over, so a retried run waits for its own approvals.
+
+## Observability
+
+```bash
+docker compose -f deploy/docker-compose.yml --profile observability up -d   # Prometheus :9090, Grafana :3000, Jaeger :16686
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 go run ./cmd/chronos-server
+go run ./examples/agent -fake-llm :18282 -fake-stale   # a fake LLM whose rechecks fail: runs that spend, then fail
+go run ./examples/agent -worker w1 -llm http://localhost:18282
+go run ./examples/agent -start 3 -approve
+```
+
+- **Metrics** at `GET /metrics` (no API key, like `/healthz`): `chronos_executions_started_total{workflow}`, `chronos_executions_finished_total{workflow,status}`, `chronos_attempts_total{result}`, `chronos_task_claim_wait_seconds` (ready to claimed), `chronos_queue_ready_tasks{queue}` (read from Postgres on scrape, so every server agrees), `chronos_llm_tokens_total{model,kind}` and `chronos_llm_cost_usd_total{model}`. Counters are per server; sum them across servers.
+- **SLOs** ([slo.rules.yml](deploy/prometheus/slo.rules.yml)): 99% of tasks are claimed within 1 s of becoming claimable, and fewer than 1% of attempts lose their lease. Both are recording rules with alerts, and the top row of the [Grafana dashboard](deploy/grafana/dashboards/chronos.json).
+- **Traces** (only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set): one span per attempt, from claim to its end, with the worker, step and result; a child span per LLM call the attempt saved, with `gen_ai.request.model` and token counts; and the HTTP requests. **The trace id is the execution id** without dashes, so paste one into Jaeger to see the whole run. Workers pass the model in `Usage.model` (Go and Python SDKs).
 
 ## Test
 
@@ -87,7 +105,7 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | --- | --- |
 | `cmd/chronos-server` | One binary: API, coordinator, dispatcher, sweeper |
 | `cmd/loadgen` | Throughput and latency benchmark |
-| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `coordinator.go` (start, complete, fail, cancel, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups) |
+| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
 | `chaos` | Kill-a-worker script and SQL invariant checker |
 | `internal/api` | REST handlers |
 | `spec` | Workflow definition types, validation, backoff |
@@ -99,6 +117,7 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `ui` | Web console (React, TanStack Query, React Flow), embedded into `chronos-server` |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
+| `deploy` | Docker Compose: Postgres, plus Prometheus, Grafana and Jaeger under the `observability` profile |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
 ## Step types

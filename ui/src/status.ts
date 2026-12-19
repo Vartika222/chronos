@@ -18,6 +18,7 @@ export const STATUS: Record<string, { label: string; tone: Tone; mark: Mark }> =
   PENDING: { label: 'Pending', tone: 'muted', mark: 'dotted' },
   QUEUED: { label: 'Queued', tone: 'fg', mark: 'ring' },
   RETRYING: { label: 'Retrying', tone: 'alert', mark: 'ring' },
+  WAITING: { label: 'Waiting', tone: 'fg', mark: 'clock' }, // a timer or signal-wait step
   // attempt results
   LEASE_EXPIRED: { label: 'Lease expired', tone: 'alert', mark: 'dashed' },
   // workers

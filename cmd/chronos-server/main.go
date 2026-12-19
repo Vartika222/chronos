@@ -20,6 +20,14 @@ import (
 	"chronos/internal/api"
 	"chronos/internal/engine"
 	"chronos/ui"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 func main() {
@@ -52,13 +60,25 @@ func run(log *slog.Logger) error {
 	if e.ProviderLimits, err = providerLimits(os.Getenv("CHRONOS_PROVIDER_LIMITS")); err != nil {
 		return err
 	}
+	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
+		tp, err := tracing(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tp.Shutdown(context.Background()) }()
+		e.Tracer = tp.Tracer("chronos/engine")
+	}
 	go e.Run(ctx)
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.Handler(e, log, os.Getenv("CHRONOS_API_KEY")))
 	mux.Handle("/ui/", ui.Handler()) // static files only; the console calls /v1 with the key the user enters
 	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
+	var handler http.Handler = mux
+	if e.Tracer != nil {
+		handler = otelhttp.NewHandler(mux, "chronos-server")
+	}
+	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		// Request contexts end on SIGTERM, so open long-polls return at once instead of stalling shutdown.
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {
@@ -72,6 +92,24 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// tracing exports spans over OTLP/HTTP to OTEL_EXPORTER_OTLP_ENDPOINT (the exporter reads the
+// standard OTEL_* variables) and accepts W3C traceparent headers from callers.
+func tracing(ctx context.Context) (*sdktrace.TracerProvider, error) {
+	exp, err := otlptracehttp.New(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("OTLP exporter: %w", err)
+	}
+	name := os.Getenv("OTEL_SERVICE_NAME")
+	if name == "" {
+		name = "chronos-server"
+	}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp),
+		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", name))))
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	return tp, nil
 }
 
 // providerLimits parses CHRONOS_PROVIDER_LIMITS, e.g. "anthropic=4,gemini=2": at most that many

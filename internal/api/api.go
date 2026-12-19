@@ -33,6 +33,7 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	s := &server{e: e, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET /metrics", e.MetricsHandler()) // Prometheus scrapes without the API key, like /healthz
 	v1 := http.NewServeMux()
 	v1.HandleFunc("POST /v1/workflows", s.registerWorkflow)
 	v1.HandleFunc("GET /v1/workflows/{name}/versions/{v}", s.getWorkflow)
@@ -43,6 +44,7 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("GET /v1/executions/{id}/attempts", s.attempts)
 	v1.HandleFunc("GET /v1/executions/{id}/history", s.history)
 	v1.HandleFunc("POST /v1/executions/{id}/cancel", s.cancel)
+	v1.HandleFunc("POST /v1/executions/{id}/retry", s.retry)
 	v1.HandleFunc("POST /v1/executions/{id}/signals", s.signal)
 	v1.HandleFunc("POST /v1/tasks/poll", s.poll)
 	v1.HandleFunc("POST /v1/tasks/{id}/heartbeat", s.heartbeat)
@@ -159,6 +161,14 @@ func (s *server) attempts(w http.ResponseWriter, r *http.Request) {
 func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 	if id, ok := s.execID(w, r); ok {
 		s.reply(w, r, map[string]engine.Status{"status": engine.StatusCancelled}, s.e.Cancel(r.Context(), id))
+	}
+}
+
+// retry starts a new run of an execution that ended without completing and returns its id.
+func (s *server) retry(w http.ResponseWriter, r *http.Request) {
+	if id, ok := s.execID(w, r); ok {
+		newID, err := s.e.Retry(r.Context(), id)
+		s.reply(w, r, map[string]string{"id": newID}, err)
 	}
 }
 

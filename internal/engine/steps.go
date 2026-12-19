@@ -132,6 +132,7 @@ func releaseTask(b *pgx.Batch, t *taskRow) {
 func endAttempt(b *pgx.Batch, x *execution, t *taskRow, result, msg string) {
 	b.Queue(`UPDATE attempt SET ended_at = coalesce($5::timestamptz, now()), result = $3, error = nullif($4, '') WHERE task_id = $1 AND attempt_no = $2`,
 		t.id, t.attempts, result, msg, x.now)
+	x.ended = append(x.ended, endedAttempt{taskID: t.id, stepID: t.stepID, attempt: t.attempts, result: result})
 }
 
 // markReady counts a task made claimable now on queue, for the transition's post-commit wake-up.

@@ -103,12 +103,13 @@ const leaseSQL = `
 			attempt_deadline = CASE WHEN timeout_ms > 0 THEN coalesce($4::timestamptz, now()) + timeout_ms * interval '1 millisecond' END,
 			fencing_token = fencing_token + 1, attempts = attempts + 1
 		WHERE status = 'READY' AND id = (%s)
-		RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at),
+		RETURNING id, execution_id, step_execution_id, queue, fencing_token, attempts, lease_expires_at, available_at),
 	a AS (
 		INSERT INTO attempt (task_id, attempt_no, worker_id, fencing_token, started_at)
 		SELECT id, attempts, $1, fencing_token, coalesce($4::timestamptz, now()) FROM c)
 	SELECT c.id, c.execution_id, c.queue, c.fencing_token, c.attempts, c.lease_expires_at,
 	       x.def_name, x.def_version, x.input, s.step_id,
+	       extract(epoch FROM coalesce($4::timestamptz, now()) - c.available_at)::float8,
 	       -- outputs of completed steps; they never change once written, so reading them here is safe
 	       coalesce((SELECT jsonb_object_agg(d.step_id, d.output) FROM step_execution d
 	                 WHERE d.execution_id = c.execution_id AND d.status = 'COMPLETED'), '{}'),
@@ -214,13 +215,15 @@ func (e *Engine) lease(ctx context.Context, q queryer, sql, workerID string, pic
 	t := &Task{}
 	var name string
 	var version int
+	var waited float64
 	err := q.QueryRow(ctx, sql, workerID, pick, e.LeaseTTL.Seconds(), e.now()).
-		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &t.Results, &t.Memo)
+		Scan(&t.ID, &t.ExecutionID, &t.Queue, &t.FencingToken, &t.Attempt, &t.LeaseExpiresAt, &name, &version, &t.Input, &t.StepID, &waited, &t.Results, &t.Memo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
+	e.metrics.claimWait.Observe(max(waited, 0)) // shortcut: a claim inside a transaction that later rolls back is still counted
 	// The lease is committed (or commits with the caller's transaction); if this lookup fails, the
 	// lease simply expires and the task is retried.
 	wf, err := e.workflow(ctx, e.pool, name, version)

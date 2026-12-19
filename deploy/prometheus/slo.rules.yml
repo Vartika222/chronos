@@ -1,0 +1,21 @@
+# Chronos SLOs (shown on the Grafana dashboard):
+#   claim latency: 99% of tasks are claimed within 1s of becoming claimable (when a worker is free);
+#   lease loss:    fewer than 1% of attempts end because their worker stopped heartbeating.
+# le=~"1|1.0": Prometheus 3 normalises bucket labels to "1.0", Prometheus 2 keeps "1".
+groups:
+  - name: chronos-slo
+    rules:
+      - record: chronos:claim_within_1s:ratio_rate5m
+        expr: sum(rate(chronos_task_claim_wait_seconds_bucket{le=~"1|1.0"}[5m])) / sum(rate(chronos_task_claim_wait_seconds_count[5m]))
+      - record: chronos:lease_expired:ratio_rate5m
+        expr: sum(rate(chronos_attempts_total{result="LEASE_EXPIRED"}[5m])) / sum(rate(chronos_attempts_total[5m]))
+      - alert: ChronosClaimLatencySLO
+        expr: chronos:claim_within_1s:ratio_rate5m < 0.99
+        for: 10m
+        annotations:
+          summary: Fewer than 99% of tasks claimed within 1s; workers may be saturated.
+      - alert: ChronosLeaseLossSLO
+        expr: chronos:lease_expired:ratio_rate5m > 0.01
+        for: 10m
+        annotations:
+          summary: Over 1% of attempts lost their lease; workers are crashing or stalling.

@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: chronos
+    folder: Chronos
+    options:
+      path: /var/lib/grafana/dashboards

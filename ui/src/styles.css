@@ -164,6 +164,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 }
 .table thead th.num { text-align: right; }
 .table td, .table tbody th { padding: 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.table tfoot td, .table tfoot th { padding: 14px; font-weight: 600; border-bottom: none; }
 .row-link { cursor: pointer; transition: background 0.15s var(--ease); }
 .row-link:hover { background: var(--midnight); }
 .row-id { text-decoration: none; color: var(--ghost); }
@@ -235,6 +236,7 @@ tr[data-silent] td { color: var(--muted); }
 .bar[data-result='COMPLETED'] { background: var(--slate); color: var(--paper); }
 .bar[data-result='FAILED'] { background: var(--paper); color: var(--void); }
 .bar[data-result='LEASE_EXPIRED'] { border: 1.5px dashed var(--paper); color: var(--paper); }
+.bar[data-result='TIMED_OUT'] { border: 1.5px dashed var(--paper); color: var(--paper); }
 .bar[data-result='CANCELLED'] { border: 1px dotted var(--steel); color: var(--muted); }
 .bar[data-result='RUNNING'] { border-color: var(--cyan); color: var(--paper); }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; color: var(--muted); }

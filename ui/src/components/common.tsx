@@ -49,3 +49,6 @@ export const Json = ({ value }: { value: unknown }) => (
 )
 
 export const shortId = (id: string) => id.slice(0, 8)
+
+/** US dollars: cents above a cent, four places below (LLM calls are often fractions of a cent). */
+export const usd = (n: number) => (n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`)

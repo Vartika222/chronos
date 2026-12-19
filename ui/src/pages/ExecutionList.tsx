@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isTerminal, useExecutions } from '../api'
-import { Banner, ErrorNote, StatusMark, shortId } from '../components/common'
+import { Banner, ErrorNote, StatusMark, shortId, usd } from '../components/common'
 import { listHref } from '../route'
 import { EXEC_FILTERS, statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
@@ -70,17 +70,18 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
               <th>Started</th>
               <th>Updated</th>
               <th className="num">Duration</th>
+              <th className="num">LLM cost</th>
             </tr>
           </thead>
           <tbody>
             {isPending && (
               <tr>
-                <td colSpan={6} className="empty">Loading executions…</td>
+                <td colSpan={7} className="empty">Loading executions…</td>
               </tr>
             )}
             {data?.length === 0 && (
               <tr>
-                <td colSpan={6} className="empty">
+                <td colSpan={7} className="empty">
                   {status || workflow ? 'No executions match these filters.' : 'No executions yet.'}
                   <span className="hint">
                     Start some with <code>go run ./examples/order -start 5</code>
@@ -104,6 +105,7 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
                   <td><StatusMark status={x.status} /></td>
                   <td>
                     <span className="wf">{x.workflow}</span> <span className="ver">v{x.version}</span>
+                    {x.retry_of && <span className="ver" title={`Retry of ${x.retry_of}`}> · retry</span>}
                     {x.error && <div className="row-error" title={x.error}>{x.error}</div>}
                   </td>
                   <td>
@@ -114,6 +116,7 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
                   <td className="mono" title={x.created_at}>{clock(x.created_at)}</td>
                   <td className="muted" title={x.updated_at}>{ago(x.updated_at, now)}</td>
                   <td className="num mono">{duration(end - Date.parse(x.created_at))}</td>
+                  <td className="num mono">{x.cost_usd ? usd(x.cost_usd) : '—'}</td>
                 </tr>
               )
             })}

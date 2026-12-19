@@ -24,7 +24,20 @@ type Execution struct {
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Steps     []StepState     `json:"steps"`
-	Usage     Usage           `json:"usage"` // what the calls its steps saved cost (SaveMemo)
+	Usage     Usage           `json:"usage"`                // what the calls its steps saved cost (SaveMemo)
+	Costs     []StepCost      `json:"costs"`                // the same, per step and model
+	RetryOf   string          `json:"retry_of,omitempty"`   // the run this one retries
+	RetriedBy string          `json:"retried_by,omitempty"` // the run that retries this one
+}
+
+// StepCost is what one step's saved calls to one model cost, across all its attempts.
+type StepCost struct {
+	StepID       string  `json:"step_id"`
+	Model        string  `json:"model"`
+	Calls        int     `json:"calls"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
 }
 
 type StepState struct {
@@ -56,9 +69,11 @@ func (e *Engine) GetWorkflow(ctx context.Context, name string, version int) (*sp
 func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error) {
 	x := &Execution{ID: id}
 	err := e.pool.QueryRow(ctx, `
-		SELECT namespace, def_name, def_version, status, input, output, coalesce(error, ''), deadline_at, created_at, updated_at
-		FROM workflow_execution WHERE id = $1`, id).
-		Scan(&x.Namespace, &x.Workflow, &x.Version, &x.Status, &x.Input, &x.Output, &x.Error, &x.Deadline, &x.CreatedAt, &x.UpdatedAt)
+		SELECT namespace, def_name, def_version, status, input, output, coalesce(error, ''), deadline_at, created_at, updated_at,
+		       coalesce(retry_of::text, ''), coalesce((SELECT r.id::text FROM workflow_execution r WHERE r.retry_of = x.id LIMIT 1), '')
+		FROM workflow_execution x WHERE id = $1`, id).
+		Scan(&x.Namespace, &x.Workflow, &x.Version, &x.Status, &x.Input, &x.Output, &x.Error, &x.Deadline, &x.CreatedAt, &x.UpdatedAt,
+			&x.RetryOf, &x.RetriedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -76,6 +91,16 @@ func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error
 	err = e.pool.QueryRow(ctx, `
 		SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cost_usd), 0)::float8, count(*)
 		FROM step_memo WHERE execution_id = $1`, id).Scan(&x.Usage.InputTokens, &x.Usage.OutputTokens, &x.Usage.CostUSD, &x.Usage.Calls)
+	if err != nil {
+		return nil, err
+	}
+	rows, err = e.pool.Query(ctx, `
+		SELECT step_id, model, count(*)::int, sum(input_tokens), sum(output_tokens), sum(cost_usd)::float8
+		FROM step_memo WHERE execution_id = $1 GROUP BY step_id, model ORDER BY sum(cost_usd) DESC, step_id, model`, id)
+	if err != nil {
+		return nil, err
+	}
+	x.Costs, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StepCost])
 	return x, err
 }
 
@@ -104,13 +129,16 @@ type ExecutionSummary struct {
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	RetryOf   string    `json:"retry_of,omitempty"`
+	CostUSD   float64   `json:"cost_usd"` // what its saved calls cost
 }
 
 // ListExecutions returns the newest executions first. Empty status or workflow means any.
 // shortcut: no cursor pagination, only a limit; add a created_at cursor when lists outgrow one page.
 func (e *Engine) ListExecutions(ctx context.Context, status, workflow string, limit int) ([]ExecutionSummary, error) {
 	rows, err := e.pool.Query(ctx, `
-		SELECT id, def_name, def_version, status, coalesce(error, ''), created_at, updated_at
+		SELECT id, def_name, def_version, status, coalesce(error, ''), created_at, updated_at, coalesce(retry_of::text, ''),
+		       coalesce((SELECT sum(m.cost_usd) FROM step_memo m WHERE m.execution_id = workflow_execution.id), 0)::float8
 		FROM workflow_execution
 		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR def_name = $2)
 		ORDER BY created_at DESC, id LIMIT $3`, status, workflow, limit)

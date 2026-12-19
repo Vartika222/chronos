@@ -19,11 +19,13 @@ import (
 //  2. reject the change unless the Execution lifecycle allows it (mayChange, lifecycle.go): ErrConflict;
 //  3. run change, which writes its own status updates and history events;
 //  4. advance: schedule steps whose dependencies are now complete, or complete the workflow;
-//  5. commit, then wake idle pollers for the tasks made ready (after commit: ADR 0003).
+//  5. commit, then wake idle pollers for the tasks made ready (after commit: ADR 0003) and record
+//     metrics and trace spans for what ended (observe.go).
 //
 // Callers never lock, advance or kick themselves.
 func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx, *execution, *taskRow) error) error {
 	var x *execution
+	var before Status
 	now := e.now()
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
 		var t *taskRow
@@ -31,7 +33,7 @@ func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx
 		if x, t, err = lock(ctx, tx, now); err != nil {
 			return err
 		}
-		x.now = now
+		x.now, before = now, x.status
 		if err := mayChange(x, t); err != nil {
 			return err
 		}
@@ -45,6 +47,7 @@ func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx
 	})
 	if err == nil {
 		e.kick(x.ready)
+		e.observe(ctx, x, before)
 	}
 	return err
 }
@@ -53,8 +56,9 @@ func (e *Engine) transition(ctx context.Context, lock lockFn, change func(pgx.Tx
 type lockFn func(ctx context.Context, tx pgx.Tx, now any) (*execution, *taskRow, error)
 
 // newExecution creates a RUNNING execution of a workflow (version 0 = latest) with every step PENDING.
-// A positive timeout sets its deadline and a DEADLINE timer that ends it as TIMED_OUT.
-func (e *Engine) newExecution(workflow string, version int, input any, timeout time.Duration) lockFn {
+// A positive timeout sets its deadline and a DEADLINE timer that ends it as TIMED_OUT. retryOf, if set,
+// names the run it retries.
+func (e *Engine) newExecution(workflow string, version int, input any, timeout time.Duration, retryOf string) lockFn {
 	return func(ctx context.Context, tx pgx.Tx, now any) (*execution, *taskRow, error) {
 		if version == 0 {
 			if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM workflow_definition WHERE name = $1`, workflow).Scan(&version); err != nil {
@@ -68,11 +72,11 @@ func (e *Engine) newExecution(workflow string, version int, input any, timeout t
 		x := &execution{status: StatusRunning, version: version, wf: wf}
 		var deadline *time.Time
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO workflow_execution (def_name, def_version, status, input, created_at, updated_at, deadline_at)
-			SELECT $1, $2, 'RUNNING', $3, n, n, CASE WHEN $5::float8 > 0 THEN n + make_interval(secs => $5) END
+			INSERT INTO workflow_execution (def_name, def_version, status, input, created_at, updated_at, deadline_at, retry_of)
+			SELECT $1, $2, 'RUNNING', $3, n, n, CASE WHEN $5::float8 > 0 THEN n + make_interval(secs => $5) END, nullif($6, '')::uuid
 			FROM (SELECT coalesce($4::timestamptz, now()) AS n) t
 			RETURNING id, deadline_at`,
-			workflow, version, input, now, timeout.Seconds()).Scan(&x.id, &deadline); err != nil {
+			workflow, version, input, now, timeout.Seconds(), retryOf).Scan(&x.id, &deadline); err != nil {
 			return nil, nil, err
 		}
 		b := &pgx.Batch{}
@@ -121,6 +125,7 @@ type execution struct {
 	version int
 	wf      *spec.Workflow
 	ready   map[string]int // tasks made ready in this transaction, per queue; kicked after commit
+	ended   []endedAttempt // attempts ended in this transaction; observed after commit
 	now     any            // the transition's time as a SQL parameter (nil = Postgres now())
 }
 

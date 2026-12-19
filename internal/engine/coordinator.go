@@ -48,6 +48,8 @@ type StartRequest struct {
 	Input          json.RawMessage
 	IdempotencyKey string
 	Timeout        time.Duration // > 0: the execution ends as TIMED_OUT if still running after this
+
+	retryOf string // set by Retry: the run this one retries
 }
 
 // StartExecution creates an execution and schedules its root steps in one transaction.
@@ -95,7 +97,7 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	}
 
 	var id string
-	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input, r.Timeout), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(tx pgx.Tx, x *execution, _ *taskRow) error {
 		id = x.id
 		if err := appendEvent(ctx, tx, x, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version}); err != nil {
 			return err
@@ -108,7 +110,35 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 			r.IdempotencyKey, reqHash, map[string]string{"id": id})
 		return err
 	})
+	if err == nil {
+		e.metrics.started.WithLabelValues(r.Workflow).Inc()
+	}
 	return id, err
+}
+
+// Retry starts a new execution of a run that ended without completing: the same workflow version,
+// input and timeout, with retry_of naming the run. A run is retried at most once: retrying it again
+// returns the first retry's id. ErrConflict while the run is still going, or if it completed.
+func (e *Engine) Retry(ctx context.Context, id string) (string, error) {
+	var name string
+	var version int
+	var status Status
+	var input json.RawMessage
+	var timeout float64
+	err := e.pool.QueryRow(ctx, `
+		SELECT def_name, def_version, status, input, coalesce(extract(epoch FROM deadline_at - created_at), 0)::float8
+		FROM workflow_execution WHERE id = $1`, id).Scan(&name, &version, &status, &input, &timeout)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	} else if err != nil {
+		return "", err
+	}
+	switch status {
+	case StatusRunning, StatusCompensating, StatusCompleted:
+		return "", fmt.Errorf("%w: only a run that ended without completing can be retried; this one is %s", ErrConflict, status)
+	}
+	return e.StartExecution(ctx, StartRequest{Workflow: name, Version: version, Input: input,
+		Timeout: time.Duration(timeout * float64(time.Second)), IdempotencyKey: "chronos:retry:" + id, retryOf: id})
 }
 
 // advance starts every pending step whose dependencies have all completed, and completes the

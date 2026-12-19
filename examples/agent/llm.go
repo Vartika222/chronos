@@ -68,7 +68,7 @@ func (l claudeLLM) Complete(ctx context.Context, prompt string) (string, chronos
 	in, out := msg.Usage.InputTokens, msg.Usage.OutputTokens
 	// shortcut: priced at Claude Opus 5.5's $4 / $20 per MTok even when a fallback model served it; read msg.Model if that matters.
 	cost := float64(in)*4/1e6 + float64(out)*20/1e6
-	return text.String(), chronos.Usage{InputTokens: in, OutputTokens: out, CostUSD: cost}, nil
+	return text.String(), chronos.Usage{InputTokens: in, OutputTokens: out, CostUSD: cost, Model: string(msg.Model)}, nil
 }
 
 // fakeLLM is the client for fakeServer.
@@ -101,6 +101,7 @@ func (l fakeLLM) Complete(ctx context.Context, prompt string) (string, chronos.U
 // fakeServer is a stand-in LLM that counts how many times each prompt was answered, so a test can
 // prove no finished call was paid for twice. The first rateLimit requests get 429 Retry-After: 1.
 type fakeServer struct {
+	stale     bool // answer every recheck with STALE, so runs fail at recheck (the UI demo's failed run)
 	latency   time.Duration
 	mu        sync.Mutex
 	rateLimit int
@@ -145,9 +146,13 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.answered[req.Prompt]++
 	f.mu.Unlock()
 	h := sha256.Sum256([]byte(req.Prompt))
+	text := "finding " + hex.EncodeToString(h[:4])
+	if f.stale && strings.HasPrefix(req.Prompt, recheckPrompt) {
+		text = "STALE: the source was retracted"
+	}
 	writeJSONResp(w, map[string]any{
-		"text":  "finding " + hex.EncodeToString(h[:4]),
-		"usage": chronos.Usage{InputTokens: int64(len(req.Prompt) / 4), OutputTokens: 12, CostUSD: 0.0003},
+		"text":  text,
+		"usage": chronos.Usage{InputTokens: int64(len(req.Prompt) / 4), OutputTokens: 12, CostUSD: 0.0003, Model: "fake-llm"},
 	})
 }
 

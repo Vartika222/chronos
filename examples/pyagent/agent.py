@@ -86,7 +86,7 @@ def _usage(r: ModelResponse) -> Usage:
         cost = float(r.cost().total_price)
     except (LookupError, ImportError, ValueError):  # a model genai-prices doesn't know, e.g. the fake
         cost = (u.input_tokens * FAKE_PRICE[0] + u.output_tokens * FAKE_PRICE[1]) / 1e6
-    return Usage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cost_usd=cost)
+    return Usage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cost_usd=cost, model=r.model_name or "")
 
 
 def lookup(topic: str) -> str:

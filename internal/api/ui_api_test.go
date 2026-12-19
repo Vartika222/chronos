@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,4 +133,52 @@ func TestListExecutionsAndAttempts(t *testing.T) {
 		t.Errorf("unclaimed execution attempts = %#v, want []", none)
 	}
 	get("/v1/executions/not-a-uuid/attempts", 404, nil)
+}
+
+// Retry answers with the new run's id (409 while the run is going); /metrics needs no API key.
+func TestRetryAndMetricsEndpoints(t *testing.T) {
+	pool := testdb.New(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e := engine.New(pool, log)
+	srv := httptest.NewServer(api.Handler(e, log, "secret"))
+	defer srv.Close()
+	ctx := context.Background()
+	if _, err := e.RegisterWorkflow(ctx, spec.Workflow{Name: "r", Steps: []spec.Step{{ID: "s", Queue: "r"}}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.StartExecution(ctx, engine.StartRequest{Workflow: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := func() (int, string) {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/executions/"+id+"/retry", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body struct{ ID string }
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode, body.ID
+	}
+	if code, _ := retry(); code != http.StatusConflict {
+		t.Fatalf("retry while running: %d, want 409", code)
+	}
+	if err := e.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if code, newID := retry(); code != http.StatusOK || newID == "" || newID == id {
+		t.Fatalf("retry: %d %q", code, newID)
+	}
+
+	resp, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `chronos_executions_started_total{workflow="r"} 2`) {
+		t.Fatalf("metrics: %d\n%s", resp.StatusCode, b)
+	}
 }

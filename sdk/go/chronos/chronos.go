@@ -225,6 +225,7 @@ type Usage struct {
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	Model        string  `json:"model,omitempty"` // shown in the cost view and on LLM trace spans
 }
 
 // Remember returns the result this step saved under key on an earlier attempt, or else runs call,

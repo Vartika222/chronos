@@ -7,6 +7,7 @@
 //	go run ./examples/agent -worker w1 -llm http://localhost:18282
 //	go run ./examples/agent -worker w1 -llm claude          # real Claude Opus 5.5 (needs ANTHROPIC_API_KEY or `ant auth login`)
 //	go run ./examples/agent -start 10 -approve              # start 10 runs and approve them up front
+//	go run ./examples/agent -fake-llm :18282 -fake-stale     # every recheck says STALE: runs fail at recheck (UI demo)
 package main
 
 import (
@@ -45,6 +46,8 @@ func workflow(provider string) spec.Workflow {
 	}}
 }
 
+const recheckPrompt = "Do these findings still hold? Answer STALE if not.\n"
+
 // input is what each run researches.
 type input struct {
 	Topic string `json:"topic"`
@@ -76,7 +79,7 @@ func handlers(llm LLM) map[string]chronos.Handler {
 			if err := t.Result(ctx, "research", &found); err != nil {
 				return nil, chronos.NonRetryable(err)
 			}
-			verdict, err := call(ctx, t, "recheck", llm, "Do these findings still hold? Answer STALE if not.\n"+strings.Join(found.Notes, "\n"))
+			verdict, err := call(ctx, t, "recheck", llm, recheckPrompt+strings.Join(found.Notes, "\n"))
 			if err != nil {
 				return nil, err
 			}
@@ -109,6 +112,7 @@ func main() {
 	fakeAddr := flag.String("fake-llm", "", "serve a fake LLM on this address")
 	fake429 := flag.Int("fake-429", 0, "fake LLM: answer the first N requests with 429 Retry-After: 1")
 	fakeLatency := flag.Duration("fake-latency", 300*time.Millisecond, "fake LLM: time per answer")
+	fakeStale := flag.Bool("fake-stale", false, "fake LLM: answer every recheck STALE, so runs fail at recheck")
 	worker := flag.String("worker", "", "run a worker with this id")
 	llmFlag := flag.String("llm", "", `worker: the fake LLM's URL, or "claude"`)
 	start := flag.Int("start", 0, "register the workflow and start this many runs")
@@ -125,7 +129,13 @@ func main() {
 	switch {
 	case *fakeAddr != "":
 		log.Info("fake llm listening", "addr", *fakeAddr)
-		check(http.ListenAndServe(*fakeAddr, newFakeServer(*fake429, *fakeLatency)))
+		f := newFakeServer(*fake429, *fakeLatency)
+		f.stale = *fakeStale
+		srv := &http.Server{Addr: *fakeAddr, Handler: f, ReadHeaderTimeout: 10 * time.Second}
+		go func() { <-ctx.Done(); _ = srv.Close() }() // ctx owns SIGTERM and Ctrl-C, so stop on it
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			check(err)
+		}
 
 	case *worker != "":
 		var llm LLM = fakeLLM{url: *llmFlag}

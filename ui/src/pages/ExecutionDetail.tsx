@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ApiError, cancellable, isTerminal, useCancel, useExecution } from '../api'
+import { ApiError, cancellable, isTerminal, retryable, useCancel, useExecution, useRetry, type StepCost } from '../api'
 import { AttemptTimeline } from '../components/AttemptTimeline'
-import { Banner, ErrorNote, Json, Section, StatusMark } from '../components/common'
+import { Banner, ErrorNote, Json, Section, StatusMark, shortId, usd } from '../components/common'
 import { DagView } from '../components/DagView'
 import { HistoryLog } from '../components/HistoryLog'
 import { TapeDeck } from '../components/TapeDeck'
@@ -40,6 +40,11 @@ export function ExecutionDetail({ id }: { id: string }) {
           <>
             <span>version {x.version}</span>
             <span className="mono">{x.id}</span>
+            {x.retry_of && (
+              <span>
+                retry of <a className="link mono" href={`#/executions/${x.retry_of}`}>{shortId(x.retry_of)}</a>
+              </span>
+            )}
           </>
         }
       >
@@ -48,10 +53,15 @@ export function ExecutionDetail({ id }: { id: string }) {
           <div><dt>Started</dt><dd className="mono">{clock(x.created_at)}</dd></div>
           <div><dt>{isTerminal(x.status) ? 'Took' : 'Running for'}</dt><dd className="mono">{duration(end - Date.parse(x.created_at))}</dd></div>
           <div><dt>Updated</dt><dd>{ago(x.updated_at, now)}</dd></div>
+          {!!x.usage?.calls && <div><dt>LLM cost</dt><dd className="mono">{usd(x.usage.cost_usd)}</dd></div>}
         </dl>
         <div className="actions">
           <CancelButton id={x.id} disabled={!cancellable(x.status)} why={x.status === 'COMPENSATING' ? 'An execution cannot be cancelled while it is compensating' : undefined} />
-          {/* phase 5: <SignalButton id={x.id} /> opens a name + JSON payload form and sends an Idempotency-Key */}
+          {x.retried_by ? (
+            <a className="btn" href={`#/executions/${x.retried_by}`}>Open retry {shortId(x.retried_by)}</a>
+          ) : (
+            retryable(x.status) && <RetryButton id={x.id} />
+          )}
         </div>
       </Banner>
 
@@ -87,6 +97,12 @@ export function ExecutionDetail({ id }: { id: string }) {
         )}
       </Section>
 
+      {x.costs?.length > 0 && (
+        <Section title="Cost" aside={<span className="muted">Saved LLM calls, every attempt included</span>}>
+          <CostTable costs={x.costs} />
+        </Section>
+      )}
+
       <div className="split">
         <Section title="History" aside={history.data && <span className="muted">{history.data.length} events</span>}>
           {history.error && <ErrorNote error={history.error} what="history" />}
@@ -106,7 +122,7 @@ export function ExecutionDetail({ id }: { id: string }) {
 function Legend() {
   return (
     <ul className="legend" aria-label="Timeline legend">
-      {['COMPLETED', 'RUNNING', 'FAILED', 'LEASE_EXPIRED', 'CANCELLED'].map((r) => (
+      {['COMPLETED', 'RUNNING', 'FAILED', 'LEASE_EXPIRED', 'TIMED_OUT', 'CANCELLED'].map((r) => (
         <li key={r}>
           <i className="bar" data-result={r} aria-hidden="true" />
           {statusInfo(r).label}
@@ -142,5 +158,58 @@ function CancelButton({ id, disabled, why }: { id: string; disabled: boolean; wh
       </button>
       {cancel.error && <span className="action-error" role="alert">{cancel.error.message}</span>}
     </>
+  )
+}
+
+function RetryButton({ id }: { id: string }) {
+  const retry = useRetry(id)
+  return (
+    <>
+      <button type="button" className="btn" disabled={retry.isPending} title="Start a new run of the same version with the same input" onClick={() => retry.mutate()}>
+        {retry.isPending ? 'Retrying…' : 'Retry as new run'}
+      </button>
+      {retry.error && <span className="action-error" role="alert">{retry.error.message}</span>}
+    </>
+  )
+}
+
+function CostTable({ costs }: { costs: StepCost[] }) {
+  const sum = (k: 'calls' | 'input_tokens' | 'output_tokens' | 'cost_usd') => costs.reduce((n, c) => n + c[k], 0)
+  return (
+    <div className="table-wrap">
+      <table className="table" aria-label="LLM cost by step">
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Model</th>
+            <th className="num">Calls</th>
+            <th className="num">Input tokens</th>
+            <th className="num">Output tokens</th>
+            <th className="num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {costs.map((c) => (
+            <tr key={`${c.step_id}/${c.model}`}>
+              <td className="mono">{c.step_id}</td>
+              <td className="mono">{c.model || 'unknown'}</td>
+              <td className="num mono">{c.calls}</td>
+              <td className="num mono">{c.input_tokens.toLocaleString()}</td>
+              <td className="num mono">{c.output_tokens.toLocaleString()}</td>
+              <td className="num mono">{usd(c.cost_usd)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th colSpan={2}>Total</th>
+            <td className="num mono">{sum('calls')}</td>
+            <td className="num mono">{sum('input_tokens').toLocaleString()}</td>
+            <td className="num mono">{sum('output_tokens').toLocaleString()}</td>
+            <td className="num mono">{usd(sum('cost_usd'))}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   )
 }

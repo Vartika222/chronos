@@ -1,4 +1,6 @@
-# Local Postgres for Chronos. Servers and workers run with `go run` for now.
+# Local Postgres for Chronos. Servers and workers run on the host with `go run`.
+# `docker compose --profile observability up -d` adds Prometheus (:9090), Grafana (:3000) and Jaeger (:16686);
+# run chronos-server with OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 to send it traces.
 services:
   postgres:
     image: postgres:17
@@ -11,5 +13,27 @@ services:
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "chronos"]
       interval: 2s
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [observability]
+    ports: ["9090:9090"]
+    volumes: [./prometheus:/etc/prometheus:ro]
+    # created-timestamp-zero-ingestion: a counter's first increment counts, even if it was born above zero
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --enable-feature=created-timestamp-zero-ingestion]
+    extra_hosts: ["host.docker.internal:host-gateway"] # chronos-server runs on the host
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [observability]
+    ports: ["3000:3000"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true" # local only: view dashboards without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+  jaeger:
+    image: jaegertracing/jaeger:2.9.0
+    profiles: [observability]
+    ports: ["16686:16686", "4318:4318"] # UI, OTLP over HTTP
 volumes:
   pgdata:
