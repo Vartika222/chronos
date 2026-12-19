@@ -47,3 +47,39 @@ jobs:
       - run: chaos/kill_agent.sh
         env:
           DATABASE_URL: postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable
+
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: chronos
+          POSTGRES_PASSWORD: chronos
+          POSTGRES_DB: chronos
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U chronos" --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable
+      CHRONOS_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          go build -o /tmp/chronos-server ./cmd/chronos-server
+          go build -o /tmp/chronos-mcp ./cmd/chronos-mcp
+          ADDR=:8080 /tmp/chronos-server &
+          for _ in $(seq 50); do curl -sf localhost:8080/healthz && break; sleep 0.2; done
+      - run: uv run pytest -q
+        working-directory: sdk/python
+      - run: uv run pytest -q
+        working-directory: examples/pyagent
+      - name: MCP demo over stdio (phase 8 proof)
+        working-directory: examples/pyagent
+        run: |
+          uv run agent.py register
+          uv run agent.py worker --fake --id ci &
+          uv run mcp_demo.py /tmp/chronos-mcp

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -103,7 +104,7 @@ func (c *Client) StartWith(ctx context.Context, workflow string, input any, o St
 	if o.Timeout > 0 {
 		body["timeout_ms"] = o.Timeout.Milliseconds()
 	}
-	_, err := c.do(ctx, "POST", "/v1/workflows/"+workflow+"/executions", idemHeader(o.IdempotencyKey), body, &out)
+	_, err := c.do(ctx, "POST", "/v1/workflows/"+url.PathEscape(workflow)+"/executions", idemHeader(o.IdempotencyKey), body, &out)
 	return out.ID, err
 }
 
@@ -111,7 +112,7 @@ func (c *Client) StartWith(ctx context.Context, workflow string, input any, o St
 // completes with payload as its output, or the signal is buffered until one waits. With an
 // idempotency key, a retried call is delivered once.
 func (c *Client) Signal(ctx context.Context, executionID, name string, payload any, idempotencyKey string) error {
-	_, err := c.do(ctx, "POST", "/v1/executions/"+executionID+"/signals", idemHeader(idempotencyKey),
+	_, err := c.do(ctx, "POST", "/v1/executions/"+url.PathEscape(executionID)+"/signals", idemHeader(idempotencyKey),
 		map[string]any{"name": name, "payload": payload}, nil)
 	return err
 }
@@ -125,25 +126,47 @@ func idemHeader(key string) map[string]string {
 
 // Execution is the server's view of one run.
 type Execution struct {
-	ID     string                     `json:"id"`
-	Status string                     `json:"status"`
-	Output map[string]json.RawMessage `json:"output"`
-	Error  string                     `json:"error"`
-	Usage  struct {
+	ID        string                     `json:"id"`
+	Workflow  string                     `json:"workflow"`
+	Version   int                        `json:"version"`
+	Status    string                     `json:"status"`
+	Input     json.RawMessage            `json:"input"`
+	Output    map[string]json.RawMessage `json:"output"`
+	Error     string                     `json:"error,omitempty"`
+	CreatedAt time.Time                  `json:"created_at"`
+	UpdatedAt time.Time                  `json:"updated_at"`
+	Usage     struct {
 		Usage
 		Calls int `json:"calls"`
 	} `json:"usage"` // what the calls saved with Remember cost, over the whole run
 	Steps []struct {
-		StepID  string `json:"step_id"`
-		Status  string `json:"status"`
-		Attempt int    `json:"attempt"`
+		StepID  string          `json:"step_id"`
+		Status  string          `json:"status"`
+		Attempt int             `json:"attempt"`
+		Output  json.RawMessage `json:"output,omitempty"`
+		Error   string          `json:"error,omitempty"`
 	} `json:"steps"`
+}
+
+// Event is one entry in an execution's history, in order.
+type Event struct {
+	Seq  int             `json:"seq"`
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+	At   time.Time       `json:"at"`
+}
+
+// History returns everything that happened to an execution, in order.
+func (c *Client) History(ctx context.Context, id string) ([]Event, error) {
+	var h []Event
+	_, err := c.do(ctx, "GET", "/v1/executions/"+url.PathEscape(id)+"/history", nil, nil, &h)
+	return h, err
 }
 
 // Blob returns a large step output stored by the server, by the id in its {"$blob": id} reference.
 func (c *Client) Blob(ctx context.Context, id string) (json.RawMessage, error) {
 	var b json.RawMessage
-	_, err := c.do(ctx, "GET", "/v1/blobs/"+id, nil, nil, &b)
+	_, err := c.do(ctx, "GET", "/v1/blobs/"+url.PathEscape(id), nil, nil, &b)
 	return b, err
 }
 
@@ -160,7 +183,7 @@ func (c *Client) Resolve(ctx context.Context, raw json.RawMessage) (json.RawMess
 
 func (c *Client) GetExecution(ctx context.Context, id string) (*Execution, error) {
 	x := &Execution{}
-	_, err := c.do(ctx, "GET", "/v1/executions/"+id, nil, nil, x)
+	_, err := c.do(ctx, "GET", "/v1/executions/"+url.PathEscape(id), nil, nil, x)
 	return x, err
 }
 

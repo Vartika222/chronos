@@ -215,6 +215,8 @@ While an execution is COMPENSATING, only its compensation tasks may change it: c
 | GET | `/v1/blobs/{id}` | A large step output stored by reference |
 | GET | `/v1/workers` | Registered workers and health |
 
+`chronos-mcp` exposes start, get execution, get history and send signal as MCP tools over stdio, calling this API; it needs no database access and passes `CHRONOS_API_KEY` through.
+
 ### Scaling path (only when measured)
 
 1. Tune first: batch claims (`LIMIT 10`), connection pooling (pgxpool), partial indexes, `history_event` partitioned by month.

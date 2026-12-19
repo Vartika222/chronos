@@ -2,3 +2,7 @@
 /order
 *.test
 testdata/rapid/
+.venv/
+__pycache__/
+.pytest_cache/
+/chronos-mcp

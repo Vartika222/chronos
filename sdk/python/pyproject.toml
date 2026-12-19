@@ -1,0 +1,16 @@
+[project]
+name = "chronos-sdk"
+version = "0.1.0"
+description = "Python client and worker SDK for Chronos, a durable workflow engine on Postgres"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.11"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "chronos"

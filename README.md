@@ -15,7 +15,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 5 Retries, timers, signals | Done | A 24 h timer on a test clock survives a restart and fires once with two servers racing ([phase5_test.go](internal/engine/phase5_test.go)); signals (buffered, deduplicated), workflow deadlines and step timeouts (`TIMED_OUT`); [ADR 0004](docs/adr/0004-clock.md) |
 | 6 Side-effect safety | Done | 40 orders against the [demo payment service](examples/payment) while workers die mid-charge, report twice and report late: every completed order is charged once, every failed one is refunded or voided ([saga_test.go](internal/engine/saga_test.go)); Saga compensation ([ADR 0005](docs/adr/0005-saga-compensates-started-steps.md)); API `Idempotency-Key`; runs keep the workflow version they started on |
 | 7 AI agent workloads | Done | [chaos/kill_agent.sh](chaos/kill_agent.sh): SIGKILL a research agent's worker mid-run; runs resume from their saved LLM calls, no finished call is paid twice, 429s retry after `Retry-After`, and every call's tokens and cost are recorded ([example](examples/agent), [test](examples/agent/main_test.go), [ADR 0006](docs/adr/0006-agent-runs-save-calls-inside-one-step.md)); per-provider concurrency limits; large outputs stored by reference; approvals that expire |
-| 8–12 | Not started (web UI started early, on its own branch) | |
+| 8 Python SDK and MCP server | Done | An MCP client starts a workflow, sees it waiting for a human, approves it and watches it complete ([test](cmd/chronos-mcp/main_test.go)); [mcp_demo.py](examples/pyagent/mcp_demo.py) does the same through the real `chronos-mcp` binary over stdio against a [Pydantic AI agent](examples/pyagent) whose model calls are saved in Chronos; [Python SDK](sdk/python) with tests against a real server |
+| 9–12 | Not started (web UI started early, on its own branch) | |
 
 ## Run it
 
@@ -67,6 +68,9 @@ go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 | `spec` | Workflow definition types, validation, backoff |
 | `db/migrations` | goose SQL migrations, applied on startup under an advisory lock |
 | `sdk/go/chronos` | Go client and worker SDK |
+| `sdk/python` | Python client and worker SDK |
+| `cmd/chronos-mcp` | MCP server: start, inspect and signal executions from Claude Desktop or any MCP client |
+| `examples/pyagent` | Pydantic AI research agent as a workflow, plus the stdio MCP demo |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
@@ -102,6 +106,36 @@ The result is saved with the server before the handler moves on. If the worker d
 - **Large outputs:** an output over 64 KiB is stored once and passed to later steps as `{"$blob": id}`; `task.Result` and `client.Resolve` fetch it.
 
 [examples/agent](examples/agent) is a research agent on Claude Opus 5.5 (or a fake LLM for tests): research, an approval that expires after 24 h, a re-check of the findings, then publish.
+
+## Python SDK and MCP server
+
+[`sdk/python`](sdk/python) is the Python client and worker SDK (standard library only, Python 3.10+). It works like the Go SDK, with `task.remember(key, call)` for saved calls:
+
+```python
+from chronos import Client, Worker, Usage
+
+c = Client("http://localhost:8080")
+Worker(c, "w1", ["py"], {"greet": lambda t: {"hi": t.input["name"]}}).run()
+```
+
+[examples/pyagent](examples/pyagent) is the research agent again, built with Pydantic AI. `ChronosModel` wraps the agent's model and saves each request through `remember`, so a retried step replays the requests it already paid for:
+
+```bash
+cd examples/pyagent
+uv run agent.py register && uv run agent.py worker --fake    # without --fake: Claude Opus 5.5
+```
+
+`cmd/chronos-mcp` is an MCP server over stdio with four tools: `start_workflow`, `get_execution` (status, steps, LLM cost), `get_history` and `send_signal` (how a human approves a step). To use it from Claude Desktop, build it and add it to `claude_desktop_config.json`:
+
+```bash
+go build -o ~/bin/chronos-mcp ./cmd/chronos-mcp
+```
+```json
+{"mcpServers": {"chronos": {"command": "/Users/you/bin/chronos-mcp",
+  "env": {"CHRONOS_URL": "http://localhost:8080", "CHRONOS_API_KEY": ""}}}}
+```
+
+Then ask Claude to "start a py-research run on Postgres as a job queue", "what is it waiting for?" and "approve it".
 
 ## Guarantees
 
