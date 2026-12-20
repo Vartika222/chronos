@@ -308,3 +308,28 @@ func TestStepTimeoutRetriesAttempt(t *testing.T) {
 		t.Fatalf("status %s", got)
 	}
 }
+
+// A backlog bigger than one batch drains in one call: firing 100 per tick capped every server at
+// 200 timers/s and held a 100,000-run chaos test at ~190 tasks/s for its last minutes (phase 10).
+func TestFireTimersDrainsABacklog(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	clk := newClock()
+	e := clockEngine(pool, clk)
+	wf := spec.Workflow{Name: "nap", Steps: []spec.Step{{ID: "wait", Type: spec.Timer, DurationMS: 1000}}}
+	if _, err := e.RegisterWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+	for range 250 {
+		if _, err := e.StartExecution(ctx, engine.StartRequest{Workflow: wf.Name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk.Advance(time.Second)
+	if n := fire(t, e); n != 250 {
+		t.Fatalf("fired %d of 250 due timers in one call", n)
+	}
+	if n := fire(t, e); n != 0 {
+		t.Fatalf("fired %d more", n)
+	}
+}

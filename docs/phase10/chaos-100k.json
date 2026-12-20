@@ -1,0 +1,991 @@
+{
+  "workflows": 100000,
+  "workers": 20,
+  "concurrency": 8,
+  "faults": true,
+  "finished": true,
+  "pass": true,
+  "runs": {
+    "chaos-fanout": {
+      "COMPLETED": 20000
+    },
+    "chaos-order": {
+      "COMPLETED": 38000,
+      "FAILED": 2000
+    },
+    "chaos-refund": {
+      "COMPLETED": 40000
+    }
+  },
+  "tasks_completed": 520000,
+  "seconds": 1021.573463,
+  "tasks_per_sec": 509.01870382668704,
+  "peak_tasks_per_sec": 743.1666666666666,
+  "queue_wait_ms_p50_p95_p99": [
+    98446.323,
+    144453.2335,
+    158231.3671
+  ],
+  "invariants": {
+    "completed_orders_refunded": 0,
+    "duplicate_payment_calls_absorbed": 1661,
+    "expected_completed": 0,
+    "failed_orders_not_refunded": 0,
+    "history_gaps": 0,
+    "lease_expiries": 719,
+    "payment_steps_without_one_charge": 0,
+    "steps_without_exactly_one_success": 0,
+    "stuck": 0,
+    "tasks_redelivered": 718,
+    "timers_fired_twice": 0,
+    "unexpected_outcomes": 0
+  },
+  "lost_acks_injected": 1623,
+  "stale_reports_refused": 81,
+  "server_kill_recovery_sec": [
+    0.538249,
+    0.51735,
+    0.522993,
+    0.51393,
+    0.55019,
+    0.549744,
+    0.521857,
+    0.524807
+  ],
+  "server_kill_recovery_p95_sec": 0.55019,
+  "fault_counts": {
+    "network_degraded": 9,
+    "network_ok": 9,
+    "partition": 3,
+    "partition_healed": 3,
+    "server_kill": 8,
+    "server_up": 8,
+    "worker_kill": 103,
+    "worker_pause": 17,
+    "worker_resume": 17
+  },
+  "timeline_tasks_per_sec_30s": [
+    562.6666666666666,
+    553.2666666666667,
+    340.7,
+    523.9,
+    532.5666666666667,
+    504.93333333333334,
+    264.6666666666667,
+    538.3333333333334,
+    522.0666666666667,
+    532.3,
+    343.6666666666667,
+    572.9333333333333,
+    515.5666666666667,
+    547.5,
+    345.3,
+    550.1,
+    534.2333333333333,
+    520.6666666666666,
+    337.4,
+    566.4,
+    522.7,
+    546.6,
+    353.8,
+    666.4,
+    605.1,
+    648.6666666666666,
+    354.9,
+    686.8666666666667,
+    660.5333333333333,
+    652.1333333333333,
+    352.96666666666664,
+    743.1666666666666,
+    680.9333333333333,
+    149.13333333333333,
+    0.26666666666666666
+  ],
+  "events": [
+    {
+      "at": "2026-12-20T14:14:31.320352+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w18"
+    },
+    {
+      "at": "2026-12-20T14:14:43.790213+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:14:49.78666+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:14:56.186026+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:14:58.407476+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:15:07.02934+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:15:22.002387+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:15:26.189988+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:15:30.05123+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w1"
+    },
+    {
+      "at": "2026-12-20T14:15:36.189487+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:15:37.428935+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:15:52.371046+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w6"
+    },
+    {
+      "at": "2026-12-20T14:15:56.191777+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:15:56.20866+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:16:07.344923+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:16:15.439236+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:16:21.477233+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:16:26.185996+05:30",
+      "kind": "server_kill",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:16:26.409514+05:30",
+      "kind": "server_up",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:16:27.924309+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:16:36.194481+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:16:38.519807+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:16:43.915739+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:16:50.536968+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:16:56.194309+05:30",
+      "kind": "partition",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:16:56.195666+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:17:03.51948+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:17:16.917536+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:17:26.227592+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:17:29.351441+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w0"
+    },
+    {
+      "at": "2026-12-20T14:17:36.212874+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:17:41.210318+05:30",
+      "kind": "partition_healed",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:17:43.964815+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:17:54.90657+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:17:56.218381+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:17:56.242437+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:18:03.174682+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:18:16.413278+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:18:22.240656+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w0"
+    },
+    {
+      "at": "2026-12-20T14:18:26.431791+05:30",
+      "kind": "server_kill",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:18:26.576395+05:30",
+      "kind": "server_up",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:18:31.307263+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:18:36.228719+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:18:37.978067+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w1"
+    },
+    {
+      "at": "2026-12-20T14:18:45.911574+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:18:54.012549+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w6"
+    },
+    {
+      "at": "2026-12-20T14:18:56.214146+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:19:00.609199+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w10"
+    },
+    {
+      "at": "2026-12-20T14:19:12.574079+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:19:26.253185+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:19:27.060082+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:19:36.231817+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:19:39.077636+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:19:49.481444+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:19:56.230119+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:19:56.265695+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:20:03.531145+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w9"
+    },
+    {
+      "at": "2026-12-20T14:20:14.846733+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:20:26.590002+05:30",
+      "kind": "server_kill",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:20:26.720139+05:30",
+      "kind": "server_up",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:20:28.194085+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:20:36.256152+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:20:39.527424+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:20:45.252935+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w18"
+    },
+    {
+      "at": "2026-12-20T14:20:51.543445+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:20:56.246604+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:21:03.144729+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:21:10.872035+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:21:24.0758+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w10"
+    },
+    {
+      "at": "2026-12-20T14:21:26.277098+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:21:34.609527+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:21:36.236304+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:21:48.336692+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:21:56.250718+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w18"
+    },
+    {
+      "at": "2026-12-20T14:21:56.306825+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:21:59.556657+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:22:05.955243+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w1"
+    },
+    {
+      "at": "2026-12-20T14:22:16.249484+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:22:26.690365+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:22:26.720651+05:30",
+      "kind": "server_kill",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:22:26.848387+05:30",
+      "kind": "server_up",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:22:34.549799+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:22:36.249213+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w18"
+    },
+    {
+      "at": "2026-12-20T14:22:41.048235+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w6"
+    },
+    {
+      "at": "2026-12-20T14:22:41.22339+05:30",
+      "kind": "partition",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:22:51.118819+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:22:56.250326+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:22:57.296095+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:23:02.924442+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:23:13.671016+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:23:21.000241+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:23:26.231098+05:30",
+      "kind": "partition_healed",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:23:26.318527+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:23:33.481985+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:23:36.256553+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:23:46.068508+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:23:55.448535+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:23:56.256687+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:23:56.337119+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:24:06.208451+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:24:18.588435+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:24:26.864881+05:30",
+      "kind": "server_kill",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:24:27.091432+05:30",
+      "kind": "server_up",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:24:32.224122+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:24:36.264874+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:24:42.719867+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w0"
+    },
+    {
+      "at": "2026-12-20T14:24:53.977646+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:24:56.265013+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:25:08.396723+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:25:22.850774+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:25:26.34808+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:25:35.838821+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:25:36.267479+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:25:42.814168+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w18"
+    },
+    {
+      "at": "2026-12-20T14:25:51.237272+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:25:56.269233+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:25:56.369876+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:25:59.039453+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w6"
+    },
+    {
+      "at": "2026-12-20T14:26:11.312762+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w10"
+    },
+    {
+      "at": "2026-12-20T14:26:19.401673+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:26:26.23692+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:26:27.100267+05:30",
+      "kind": "server_kill",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:26:27.223982+05:30",
+      "kind": "server_up",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:26:36.274705+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w19"
+    },
+    {
+      "at": "2026-12-20T14:26:38.514602+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w13"
+    },
+    {
+      "at": "2026-12-20T14:26:53.369294+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:26:56.276415+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:27:07.897912+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w16"
+    },
+    {
+      "at": "2026-12-20T14:27:18.672364+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:27:25.171513+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:27:26.382554+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:27:33.871125+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:27:36.281525+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:27:46.020545+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:27:56.287777+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:27:56.396069+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:27:56.568461+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:28:03.134806+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:28:17.337446+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:28:26.24652+05:30",
+      "kind": "partition",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:28:27.228744+05:30",
+      "kind": "server_kill",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:28:27.368263+05:30",
+      "kind": "server_up",
+      "target": "s2"
+    },
+    {
+      "at": "2026-12-20T14:28:29.888847+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w8"
+    },
+    {
+      "at": "2026-12-20T14:28:36.290392+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:28:40.033798+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w15"
+    },
+    {
+      "at": "2026-12-20T14:28:47.415745+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:28:53.940263+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w10"
+    },
+    {
+      "at": "2026-12-20T14:28:56.288274+05:30",
+      "kind": "worker_pause",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:29:07.476352+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:29:11.247928+05:30",
+      "kind": "partition_healed",
+      "target": "server1"
+    },
+    {
+      "at": "2026-12-20T14:29:13.550407+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:29:26.407973+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:29:27.357277+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:29:33.065265+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w9"
+    },
+    {
+      "at": "2026-12-20T14:29:36.29676+05:30",
+      "kind": "worker_resume",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:29:42.37128+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:29:51.915583+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w3"
+    },
+    {
+      "at": "2026-12-20T14:29:56.294517+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:29:56.418877+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:29:58.983289+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:30:06.679088+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:30:12.977727+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w4"
+    },
+    {
+      "at": "2026-12-20T14:30:21.490264+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:30:27.366932+05:30",
+      "kind": "server_kill",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:30:27.495622+05:30",
+      "kind": "server_up",
+      "target": "s1"
+    },
+    {
+      "at": "2026-12-20T14:30:30.610278+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:30:36.724231+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w5"
+    },
+    {
+      "at": "2026-12-20T14:30:36.88889+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w12"
+    },
+    {
+      "at": "2026-12-20T14:30:44.653394+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w9"
+    },
+    {
+      "at": "2026-12-20T14:30:56.308335+05:30",
+      "kind": "worker_pause",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:30:56.659217+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w7"
+    },
+    {
+      "at": "2026-12-20T14:31:03.686973+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w14"
+    },
+    {
+      "at": "2026-12-20T14:31:16.349035+05:30",
+      "kind": "worker_kill",
+      "target": "s1-w2"
+    },
+    {
+      "at": "2026-12-20T14:31:26.429896+05:30",
+      "kind": "network_degraded",
+      "target": "all"
+    },
+    {
+      "at": "2026-12-20T14:31:26.524073+05:30",
+      "kind": "worker_kill",
+      "target": "s2-w11"
+    },
+    {
+      "at": "2026-12-20T14:31:29.024924+05:30",
+      "kind": "worker_resume",
+      "target": "s2-w17"
+    },
+    {
+      "at": "2026-12-20T14:31:29.032186+05:30",
+      "kind": "network_ok",
+      "target": "all"
+    }
+  ]
+}

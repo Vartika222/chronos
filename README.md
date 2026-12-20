@@ -17,7 +17,20 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 7 AI agent workloads | Done | [chaos/kill_agent.sh](chaos/kill_agent.sh): SIGKILL a research agent's worker mid-run; runs resume from their saved LLM calls, no finished call is paid twice, 429s retry after `Retry-After`, and every call's tokens and cost are recorded ([example](examples/agent), [test](examples/agent/main_test.go), [ADR 0006](docs/adr/0006-agent-runs-save-calls-inside-one-step.md)); per-provider concurrency limits; large outputs stored by reference; approvals that expire |
 | 8 Python SDK and MCP server | Done | An MCP client starts a workflow, sees it waiting for a human, approves it and watches it complete ([test](cmd/chronos-mcp/main_test.go)); [mcp_demo.py](examples/pyagent/mcp_demo.py) does the same through the real `chronos-mcp` binary over stdio against a [Pydantic AI agent](examples/pyagent) whose model calls are saved in Chronos; [Python SDK](sdk/python) with tests against a real server |
 | 9 Observability and UI | Done | An operator finds a failed step, its error and its LLM cost from the console, then retries the run ([operator.test.tsx](ui/src/operator.test.tsx), [screenshots](docs/phase9)); one trace span per attempt and per saved LLM call, with the execution id as the trace id ([observe_test.go](internal/engine/observe_test.go)); Prometheus metrics, a provisioned Grafana dashboard with two SLOs, Jaeger |
-| 10–12 | Not started | |
+| 10 Chaos and benchmarks | Done | 100,000 runs (520,000 tasks) while workers and servers are killed, workers paused past their lease, and the network slowed, reset and cut: 0 lost runs, 0 duplicate charges, every failed order refunded ([results](docs/phase10/README.md), `go run ./cmd/chaos`); breaking point and profiles (`loadgen -sweep`); six bugs found and fixed, each with a test; nightly chaos job in CI |
+| 11–12 | Not started | |
+
+## Results
+
+Measured on one laptop (Apple M4, Postgres 17 in Docker Desktop), details in [docs/phase10](docs/phase10/README.md):
+
+| Measure | Result |
+| --- | --- |
+| 100,000 runs under chaos (103 worker kills, 17 zombie pauses, 8 server kills, 9 bad-network episodes, 3 partitions) | 0 lost, 0 duplicate side effects, all invariants hold |
+| Throughput, same 100,000 runs | 834 tasks/s without faults, 509 under chaos |
+| Dispatch latency at 500 tasks/s | p50 0.7 ms, p95 2.2 ms |
+| Work resumes after a server is killed | p95 0.6 s |
+| Breaking point (one server) | ~850 tasks/s, Postgres CPU-bound |
 
 ## Run it
 
@@ -98,15 +111,19 @@ DATABASE_URL='postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable'
 ```bash
 go run ./cmd/loadgen -workflows 2000    # see docs/benchmarks.md
 ```
+```bash
+DATABASE_URL='postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable' go run ./cmd/chaos -workflows 100000   # see docs/phase10
+```
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `cmd/chronos-server` | One binary: API, coordinator, dispatcher, sweeper |
-| `cmd/loadgen` | Throughput and latency benchmark |
+| `cmd/loadgen` | Throughput and latency benchmark; `-sweep` finds the breaking point |
+| `cmd/chaos` | The phase 10 chaos run: two servers, worker processes, embedded Toxiproxy, a fake payment provider, faults on a schedule, then the invariants |
 | `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
-| `chaos` | Kill-a-worker script and SQL invariant checker |
+| `chaos` | Kill-a-worker and kill-an-agent scripts, and the SQL invariant checker every chaos run ends with |
 | `internal/api` | REST handlers |
 | `spec` | Workflow definition types, validation, backoff |
 | `db/migrations` | goose SQL migrations, applied on startup under an advisory lock |
@@ -184,4 +201,4 @@ Then ask Claude to "start a py-research run on Postgres as a job queue", "what i
 
 ## Guarantees
 
-At-least-once execution of each step. A worker that dies is detected within one lease (30 s) and its step reruns elsewhere. Side effects stay single because every attempt carries `idempotency_key = executionId:stepId`, identical across retries; pass it to the external service. A slow worker whose lease was reclaimed has a stale fencing token, so its late result is rejected (HTTP 409). Timers and deadlines fire within about 0.5 s of their due time and exactly once, however many servers run: each firing re-checks the timer under the execution lock.
+At-least-once execution of each step. A worker that dies is detected within one lease (30 s) and its step reruns elsewhere. Side effects stay single because every attempt carries `idempotency_key = executionId:stepId`, identical across retries; pass it to the external service. A slow worker whose lease was reclaimed has a stale fencing token, so its late result is rejected (HTTP 409). Timers and deadlines fire exactly once, however many servers run (each firing re-checks the timer under the execution lock), within about 0.5 s of their due time when idle and p99 2.5 s late during the 100,000-run chaos test.

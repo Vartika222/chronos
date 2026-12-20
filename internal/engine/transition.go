@@ -105,6 +105,7 @@ func (e *Engine) leasedTask(id, token int64) lockFn {
 			return nil, nil, err
 		}
 		if t.status != "LEASED" || t.token != token {
+			e.metrics.stale.WithLabelValues("report").Inc()
 			return nil, nil, ErrStaleToken
 		}
 		return x, t, nil

@@ -5,4 +5,5 @@ rule_files: [slo.rules.yml]
 scrape_configs:
   - job_name: chronos
     static_configs:
-      - targets: ["host.docker.internal:8080"]
+      # 18181 and 18182: the two servers of a chaos run (cmd/chaos)
+      - targets: ["host.docker.internal:8080", "host.docker.internal:18181", "host.docker.internal:18182"]

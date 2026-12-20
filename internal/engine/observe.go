@@ -27,6 +27,7 @@ type metrics struct {
 	claimWait prometheus.Histogram
 	llmTokens *prometheus.CounterVec
 	llmCost   *prometheus.CounterVec
+	stale     *prometheus.CounterVec
 }
 
 func newMetrics(e *Engine) *metrics {
@@ -46,12 +47,17 @@ func newMetrics(e *Engine) *metrics {
 			Help: "Tokens of saved LLM calls, by model and kind (input, output)."}, []string{"model", "kind"}),
 		llmCost: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "chronos_llm_cost_usd_total",
 			Help: "Cost of saved LLM calls in US dollars, by model."}, []string{"model"}),
+		stale: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "chronos_stale_reports_total",
+			Help: "Calls refused because the caller's lease was lost (a zombie worker), by call (report, heartbeat, memo)."}, []string{"call"}),
 	}
-	m.reg.MustRegister(m.started, m.finished, m.attempts, m.claimWait, m.llmTokens, m.llmCost,
+	m.reg.MustRegister(m.started, m.finished, m.attempts, m.claimWait, m.llmTokens, m.llmCost, m.stale,
 		queueDepth{e, prometheus.NewDesc("chronos_queue_ready_tasks", "Tasks claimable now, per queue.", []string{"queue"}, nil)},
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, r := range []string{"COMPLETED", "FAILED", "LEASE_EXPIRED", "TIMED_OUT"} {
 		m.attempts.WithLabelValues(r) // export zeros, so SLO ratios have a value before the first failure
+	}
+	for _, c := range []string{"report", "heartbeat", "memo"} {
+		m.stale.WithLabelValues(c)
 	}
 	return m
 }

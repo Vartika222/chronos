@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,6 +216,7 @@ func TestSagaNeverDoubleChargesUnderDuplicateDelivery(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode, nil
 	}
+	var diedOnce atomic.Bool
 	work := func(task *engine.Task) (die bool, fail string, nonRetryable bool) {
 		var in struct {
 			Amount int  `json:"amount"`
@@ -230,6 +232,9 @@ func TestSagaNeverDoubleChargesUnderDuplicateDelivery(t *testing.T) {
 			}
 			if code == http.StatusConflict {
 				return false, "voided", true
+			}
+			if in.Amount == 100 && diedOnce.CompareAndSwap(false, true) {
+				return true, "", false // order 0 completes only after a second delivery, so a duplicate always happens
 			}
 		case "refund":
 			if _, err := post("/refunds", map[string]any{"key": task.IdempotencyKey}); err != nil {

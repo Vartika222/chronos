@@ -30,3 +30,8 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 
 **Blob**: a step output over 64 KiB, stored once and referenced as `{"$blob": id}` so claims stay small. Lives in `internal/engine/blob.go`.
 
+**Chaos run**: the phase 10 experiment (`cmd/chaos`): many runs of three workflow shapes while workers and servers are killed, workers are paused past their lease, and the network between workers and servers is slowed, reset and cut. It passes only if every invariant holds afterwards.
+
+**Invariant checker**: `chaos/invariants.sql`, run after every chaos run: no run stuck, one successful attempt per step of a completed run, one charge per payment step, a refund for every failed order's charge, no history gaps, no timer fired twice.
+
+**Zombie**: a worker that lost its lease (paused, partitioned, slow) but doesn't know yet. Its late reports carry an old fencing token and are refused, counted in `chronos_stale_reports_total`.

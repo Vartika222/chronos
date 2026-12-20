@@ -120,9 +120,21 @@ const leaseSQL = `
 
 var (
 	// pickReadySQL picks the best READY task on the queues in $2, skipping rows other claims hold.
+	// shortcut: queue = ANY($2) can't use the index order, so a multi-queue claim reads and sorts
+	// that whole backlog; per-queue LATERAL scans fix that but lock each queue's head row, which can
+	// strand a task another poller was woken for. claimLimited's pick has the same limit. Fix with a
+	// (priority, available_at) index if multi-queue or provider-limited workers get busy queues.
 	pickReadySQL = fmt.Sprintf(leaseSQL, `
 		SELECT id FROM task
 		WHERE status = 'READY' AND queue = ANY($2) AND available_at <= coalesce($4::timestamptz, now())
+		ORDER BY priority DESC, available_at
+		FOR UPDATE SKIP LOCKED LIMIT 1`)
+	// pickOneQueueSQL is pickReadySQL for a worker on one queue (the usual case): an equality on
+	// queue walks task_ready_idx in order and stops at the first unlocked row, whatever the backlog
+	// (with ANY, every claim read and sorted the whole backlog: found by the phase 10 benchmark).
+	pickOneQueueSQL = fmt.Sprintf(leaseSQL, `
+		SELECT id FROM task
+		WHERE status = 'READY' AND queue = ($2::text[])[1] AND available_at <= coalesce($4::timestamptz, now())
 		ORDER BY priority DESC, available_at
 		FOR UPDATE SKIP LOCKED LIMIT 1`)
 	leaseByIDSQL = fmt.Sprintf(leaseSQL, `$2::bigint`) // the task the caller already locked
@@ -132,6 +144,9 @@ var (
 // whose provider already has its limit of leased tasks is left READY until one finishes.
 func (e *Engine) claim(ctx context.Context, workerID string, queues []string) (*Task, error) {
 	if len(e.ProviderLimits) == 0 {
+		if len(queues) == 1 {
+			return e.lease(ctx, e.pool, pickOneQueueSQL, workerID, queues)
+		}
 		return e.lease(ctx, e.pool, pickReadySQL, workerID, queues)
 	}
 	for range 3 { // a lost race for a provider's last slot just tries the next task
@@ -251,6 +266,7 @@ func (e *Engine) Heartbeat(ctx context.Context, taskID, token int64) (time.Time,
 		w AS (UPDATE worker SET last_heartbeat = coalesce($4::timestamptz, now()) WHERE id = (SELECT lease_owner FROM t))
 		SELECT lease_expires_at FROM t`, taskID, token, e.LeaseTTL.Seconds(), e.now()).Scan(&exp)
 	if errors.Is(err, pgx.ErrNoRows) {
+		e.metrics.stale.WithLabelValues("heartbeat").Inc()
 		return exp, ErrStaleToken
 	}
 	return exp, err

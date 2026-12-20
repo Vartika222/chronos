@@ -63,7 +63,12 @@ func (c *Client) do(ctx context.Context, method, path string, headers map[string
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		// Read to EOF before closing, or the transport drops the connection instead of reusing it:
+		// one new TCP connection per call ran a busy worker out of ephemeral ports.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: string(bytes.TrimSpace(b))}

@@ -41,8 +41,8 @@ for _ in $(seq 120); do
 done
 
 psql "$DATABASE_URL" -X -v since="$SINCE" -v expected="$N" -f chaos/invariants.sql
-IFS='|' read -r stuck short multi gaps expiries < <(q -v since="$SINCE" -v expected="$N" -f chaos/invariants.sql)
-if [ "$stuck$short$multi$gaps" = "0000" ] && [ "$expiries" -gt 0 ]; then
+IFS="|" read -r stuck short multi gaps twice _ _ _ _ expiries _ < <(q -v since="$SINCE" -v expected="$N" -f chaos/invariants.sql)
+if [ "$stuck$short$multi$gaps$twice" = "00000" ] && [ "$expiries" -gt 0 ]; then
   echo "PASS: $N workflows completed despite the kill; $expiries interrupted attempts recovered"
 else
   echo "FAIL"; tail -20 "$BIN/s1.log" "$BIN/s2.log"; exit 1

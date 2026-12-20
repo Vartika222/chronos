@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	_ "net/http/pprof" // registers /debug/pprof on http.DefaultServeMux, served only on PPROF_ADDR
 	"os"
 	"os/signal"
 	"strconv"
@@ -69,6 +70,12 @@ func run(log *slog.Logger) error {
 		e.Tracer = tp.Tracer("chronos/engine")
 	}
 	go e.Run(ctx)
+	if a := os.Getenv("PPROF_ADDR"); a != "" { // profiling on its own listener, never on the API port
+		go func() {
+			ps := &http.Server{Addr: a, Handler: http.DefaultServeMux, ReadHeaderTimeout: 10 * time.Second}
+			log.Error("pprof listener stopped", "err", ps.ListenAndServe())
+		}()
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.Handler(e, log, os.Getenv("CHRONOS_API_KEY")))
@@ -89,6 +96,7 @@ func run(log *slog.Logger) error {
 	}()
 	log.Info("chronos-server listening", "addr", addr)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		stop() // end the engine's loops first: pool.Close (deferred) waits for their connections
 		return err
 	}
 	return nil

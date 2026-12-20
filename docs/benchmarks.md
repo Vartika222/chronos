@@ -32,8 +32,11 @@ Each change below was measured with the same commands. Earlier rows mixed starts
 | Wake one poller per ready task, per queue (no thundering herd) | 826 | 1,618 | 16 ms |
 | Completion and scheduling writes sent as one `pgx.Batch` | 860–1,019 | 1,650–1,850 | 14 ms |
 
-## Open findings (for phase 10)
+## Open findings from phase 3, and what phase 10 found
 
-- Throughput fell from run to run on the same database (1,019 → 928 → 860) as tables grew. Likely dead tuples on `task`/`step_execution` and autovacuum; profile before tuning.
-- A bigger connection pool made latency worse (pool 80: p95 120 ms vs pool 20: 56 ms, before the herd fix), so the limit was contention, not connections.
-- Completion still takes about 8 round trips (lock execution, lock task, batch, read step states, batch, commit). Fewer would need locking execution and task in one statement without breaking the lock order.
+Phase 10 ([docs/phase10](phase10/README.md)) profiled these and fixed what it could:
+
+- Throughput fell from run to run as tables grew (1,019 → 928 → 860). Two causes were fixed: a one-queue claim read and sorted the whole backlog (`queue = ANY` can't use the index order), and the statements that find an execution's tasks and timers had no index (migration 00007). The decline is smaller but still there (842 → 747 → 693 on a fresh database); faster autovacuum on `task` didn't help. Still open.
+- A bigger connection pool made latency worse here, before the herd fix. With the herd fixed, pgx's default pool (10 connections) became the cap: transitions hold a connection across round trips. `chronos-server` now defaults to 32 (`pool_max_conns` in `DATABASE_URL` overrides it).
+- Completion still takes about 8 round trips. Profiles show the server mostly waiting on them (about 0.7 of a core at peak); Postgres CPU is the limit.
+- Re-measured after these fixes, on a fresh database: dispatch latency at 500 tasks/s p50 0.7 ms, p95 2.2 ms, p99 4 to 9.5 ms; throughput levels off at about 850 tasks/s from 20 workers up (`loadgen -sweep`).

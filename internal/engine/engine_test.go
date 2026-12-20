@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,6 +174,13 @@ func TestExpiredLeaseIsReclaimedAndZombieFenced(t *testing.T) {
 	}
 	if _, err := e.Heartbeat(ctx, fresh.ID, fresh.FencingToken); err != nil {
 		t.Fatalf("live heartbeat: %v", err)
+	}
+	rr := httptest.NewRecorder()
+	e.MetricsHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	for _, want := range []string{`chronos_stale_reports_total{call="report"} 1`, `chronos_stale_reports_total{call="heartbeat"} 1`} {
+		if !strings.Contains(rr.Body.String(), want) {
+			t.Errorf("metrics lack %s", want)
+		}
 	}
 	if err := e.CompleteTask(ctx, fresh.ID, fresh.FencingToken, json.RawMessage(`{"charged":true}`)); err != nil {
 		t.Fatal(err)

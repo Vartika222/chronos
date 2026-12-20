@@ -1,0 +1,35 @@
+name: nightly-chaos
+# A short version of the phase 10 chaos run (docs/phase10): 2,000 workflows with faults 4x as often,
+# so every kind (worker kill and pause, server kill, network episode, partition) happens in a few minutes.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: chronos
+          POSTGRES_PASSWORD: chronos
+          POSTGRES_DB: chronos
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U chronos" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go run ./cmd/chaos -workflows 2000 -workers 10 -fault-interval 0.25 -timeout 15m -report chaos-nightly.json
+        env:
+          DATABASE_URL: postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chaos-nightly
+          path: chaos-nightly.json
+          if-no-files-found: ignore

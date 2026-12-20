@@ -54,6 +54,7 @@ func (e *Engine) SaveMemo(ctx context.Context, taskID, token int64, key string, 
 		ON CONFLICT (execution_id, step_id, key) DO UPDATE SET key = excluded.key -- no change; RETURNING gives the saved row
 		RETURNING value, xmax = 0`, taskID, token, key, value, u.InputTokens, u.OutputTokens, u.CostUSD, e.now(), u.Model).Scan(&saved, &inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
+		e.metrics.stale.WithLabelValues("memo").Inc()
 		return nil, ErrStaleToken
 	}
 	if err == nil && inserted { // xmax = 0: this call inserted the row, so its usage is new
