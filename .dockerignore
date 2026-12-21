@@ -1,0 +1,10 @@
+.git
+.github
+.claude
+docs
+deploy
+**/node_modules
+**/.venv
+**/__pycache__
+ui/dist/*
+!ui/dist/.gitkeep

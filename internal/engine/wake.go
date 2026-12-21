@@ -148,7 +148,10 @@ func (e *Engine) notifier(ctx context.Context) {
 		n := notification{From: e.id, Ready: e.pending}
 		e.pending = map[string]int{}
 		e.pendingMu.Unlock()
-		if _, err := e.pool.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, n.payload()); err != nil && ctx.Err() == nil {
+		nctx, cancel := context.WithTimeout(ctx, e.PassTimeout)
+		_, err := e.pool.Exec(nctx, `SELECT pg_notify($1, $2)`, notifyChannel, n.payload())
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			e.log.Warn("notify", "err", err)
 		}
 	}

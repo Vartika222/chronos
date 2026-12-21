@@ -47,15 +47,14 @@ func (e *Engine) SaveMemo(ctx context.Context, taskID, token int64, key string, 
 	var inserted bool
 	err := e.pool.QueryRow(ctx, `
 		WITH t AS (
-			SELECT t.execution_id, s.step_id, t.attempts FROM task t JOIN step_execution s ON s.id = t.step_execution_id
-			WHERE t.id = $1 AND t.fencing_token = $2 AND t.status = 'LEASED')
+			SELECT task.execution_id, s.step_id, task.attempts FROM task JOIN step_execution s ON s.id = task.step_execution_id
+			WHERE `+heldTaskSQL+`)
 		INSERT INTO step_memo (execution_id, step_id, key, value, attempt, input_tokens, output_tokens, cost_usd, created_at, model)
-		SELECT execution_id, step_id, $3, $4, attempts, $5, $6, $7, coalesce($8::timestamptz, now()), $9 FROM t
+		SELECT execution_id, step_id, $4, $5, attempts, $6, $7, $8, coalesce($9::timestamptz, now()), $10 FROM t
 		ON CONFLICT (execution_id, step_id, key) DO UPDATE SET key = excluded.key -- no change; RETURNING gives the saved row
-		RETURNING value, xmax = 0`, taskID, token, key, value, u.InputTokens, u.OutputTokens, u.CostUSD, e.now(), u.Model).Scan(&saved, &inserted)
+		RETURNING value, xmax = 0`, taskID, token, namespaceOf(ctx), key, value, u.InputTokens, u.OutputTokens, u.CostUSD, e.now(), u.Model).Scan(&saved, &inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
-		e.metrics.stale.WithLabelValues("memo").Inc()
-		return nil, ErrStaleToken
+		return nil, e.notHeld(ctx, taskID, "memo")
 	}
 	if err == nil && inserted { // xmax = 0: this call inserted the row, so its usage is new
 		e.metrics.llmTokens.WithLabelValues(u.Model, "input").Add(float64(u.InputTokens))

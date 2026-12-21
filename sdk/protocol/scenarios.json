@@ -1,0 +1,41 @@
+{
+  "about": [
+    "The Worker protocol: what every SDK's worker must do. Each SDK's tests run this file against a scripted fake server.",
+    "The server hands out one task (activity \"a\"), then answers polls with 204. Unless the handler stops the worker, it is stopped once the expected reports have arrived and it has polled again (so its loop survived).",
+    "handler: stop (stop the worker first), until_lost (wait for the lease to be lost), sleep_ms, then one of: return, return_bytes (a string that long), unsendable (a value JSON can't hold), crash, error (with non_retryable, retry_after_ms).",
+    "complete: the server's answer to each report, in order (status, delay_ms); 200 when they run out. heartbeat: its answer to heartbeats; 200 by default.",
+    "reports: every report expected, in order. failed: the report has an \"error\" field. heartbeats_during_report: at least this many arrive while a report is being answered."
+  ],
+  "scenarios": [
+    {"name": "a result completes the step", "handler": {"return": {"n": 1}},
+      "reports": [{"failed": false, "output": {"n": 1}}]},
+    {"name": "an error fails the attempt", "handler": {"error": "boom"},
+      "reports": [{"failed": true, "error_contains": "boom", "non_retryable": false}]},
+    {"name": "an error without text is still a failure", "handler": {"error": ""},
+      "reports": [{"failed": true, "non_retryable": false}]},
+    {"name": "a non-retryable error says so", "handler": {"error": "bad card", "non_retryable": true},
+      "reports": [{"failed": true, "error_contains": "bad card", "non_retryable": true}]},
+    {"name": "retry-after is passed on", "handler": {"error": "slow down", "retry_after_ms": 1500},
+      "reports": [{"failed": true, "error_contains": "slow down", "non_retryable": false, "retry_after_ms": 1500}]},
+    {"name": "a crash fails the attempt, not the worker", "handler": {"crash": "oops"},
+      "reports": [{"failed": true, "error_contains": "oops", "non_retryable": false}]},
+    {"name": "a result JSON can't hold fails the step for good", "handler": {"unsendable": true},
+      "reports": [{"failed": true, "error_contains": "output can't be sent", "non_retryable": true}]},
+    {"name": "a result over the server's 32 MiB limit fails the step for good", "handler": {"return_bytes": 33554432},
+      "reports": [{"failed": true, "error_contains": "output can't be sent", "non_retryable": true}]},
+    {"name": "a result the server refuses fails the step for good", "handler": {"return": "x"}, "complete": [{"status": 400}],
+      "reports": [{"failed": false, "output": "x"}, {"failed": true, "error_contains": "output can't be sent", "non_retryable": true}]},
+    {"name": "a report is retried when the server is in trouble", "handler": {"return": "x"}, "complete": [{"status": 503}],
+      "reports": [{"failed": false, "output": "x"}, {"failed": false, "output": "x"}]},
+    {"name": "a report refused as stale is dropped", "handler": {"return": "x"}, "complete": [{"status": 409}],
+      "reports": [{"failed": false, "output": "x"}]},
+    {"name": "heartbeats go on until the report is delivered", "handler": {"return": "x"}, "complete": [{"status": 200, "delay_ms": 400}], "heartbeat_ms": 50,
+      "reports": [{"failed": false, "output": "x"}], "heartbeats_during_report": 2},
+    {"name": "nothing is reported once the lease is lost", "handler": {"until_lost": true, "return": "x"}, "heartbeat": 409, "heartbeat_ms": 50,
+      "reports": []},
+    {"name": "a stopping worker finishes and reports its task", "handler": {"stop": true, "sleep_ms": 200, "return": "x"},
+      "reports": [{"failed": false, "output": "x"}]},
+    {"name": "a stopping worker waits no longer than its drain time", "handler": {"stop": true, "sleep_ms": 5000, "return": "x"}, "drain_ms": 100,
+      "returns_within_ms": 2500}
+  ]
+}

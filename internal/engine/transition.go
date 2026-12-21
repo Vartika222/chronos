@@ -60,23 +60,27 @@ type lockFn func(ctx context.Context, tx pgx.Tx, now any) (*execution, *taskRow,
 // names the run it retries.
 func (e *Engine) newExecution(workflow string, version int, input any, timeout time.Duration, retryOf string) lockFn {
 	return func(ctx context.Context, tx pgx.Tx, now any) (*execution, *taskRow, error) {
+		ns := namespaceOf(ctx)
 		if version == 0 {
-			if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM workflow_definition WHERE name = $1`, workflow).Scan(&version); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM workflow_definition WHERE name = $1 AND namespace = $2`, workflow, ns).Scan(&version); err != nil {
 				return nil, nil, err
 			}
 		}
-		wf, err := e.workflow(ctx, tx, workflow, version)
+		wf, err := e.workflow(ctx, tx, ns, workflow, version)
 		if err != nil {
 			return nil, nil, err
 		}
-		x := &execution{status: StatusRunning, version: version, wf: wf}
+		if err := checkQuota(ctx, tx, ns); err != nil {
+			return nil, nil, err
+		}
+		x := &execution{ns: ns, status: StatusRunning, version: version, wf: wf}
 		var deadline *time.Time
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO workflow_execution (def_name, def_version, status, input, created_at, updated_at, deadline_at, retry_of)
-			SELECT $1, $2, 'RUNNING', $3, n, n, CASE WHEN $5::float8 > 0 THEN n + make_interval(secs => $5) END, nullif($6, '')::uuid
+			INSERT INTO workflow_execution (def_name, def_version, status, input, created_at, updated_at, deadline_at, retry_of, namespace)
+			SELECT $1, $2, 'RUNNING', $3, n, n, CASE WHEN $5::float8 > 0 THEN n + make_interval(secs => $5) END, nullif($6, '')::uuid, $7
 			FROM (SELECT coalesce($4::timestamptz, now()) AS n) t
 			RETURNING id, deadline_at`,
-			workflow, version, input, now, timeout.Seconds(), retryOf).Scan(&x.id, &deadline); err != nil {
+			workflow, version, input, now, timeout.Seconds(), retryOf, ns).Scan(&x.id, &deadline); err != nil {
 			return nil, nil, err
 		}
 		b := &pgx.Batch{}
@@ -122,6 +126,7 @@ func (e *Engine) anyTask(id int64) lockFn {
 // execution is the locked view of one workflow run that transitions are decided from.
 type execution struct {
 	id      string
+	ns      string // its namespace (tenant.go)
 	status  Status
 	version int
 	wf      *spec.Workflow
@@ -130,18 +135,22 @@ type execution struct {
 	now     any            // the transition's time as a SQL parameter (nil = Postgres now())
 }
 
-// lockExecution takes the row lock that serialises every transition of one execution.
+// lockExecution takes the row lock that serialises every transition of one execution. An execution
+// outside the caller's namespace is ErrNotFound: this one check covers every change to an existing run.
+// Only here does everyNamespace count.
 func (e *Engine) lockExecution(ctx context.Context, tx pgx.Tx, id string) (*execution, error) {
 	x := &execution{id: id}
 	var name string
-	err := tx.QueryRow(ctx, `SELECT status, def_name, def_version FROM workflow_execution WHERE id = $1 FOR UPDATE`, id).
-		Scan(&x.status, &name, &x.version)
+	a, _ := ctx.Value(namespaceKey{}).(access)
+	err := tx.QueryRow(ctx, `SELECT namespace, status, def_name, def_version FROM workflow_execution
+		WHERE id = $1 AND ($2 OR namespace = $3) FOR UPDATE`, id, a.every, namespaceOf(ctx)).
+		Scan(&x.ns, &x.status, &name, &x.version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	x.wf, err = e.workflow(ctx, tx, name, x.version)
+	x.wf, err = e.workflow(ctx, tx, x.ns, name, x.version)
 	return x, err
 }
 

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: chronos
+description: Chronos servers, plus worker Deployments that KEDA scales on their queue's depth
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0" # preStop sleep

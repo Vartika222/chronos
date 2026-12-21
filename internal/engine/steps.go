@@ -30,7 +30,7 @@ func createSteps(b *pgx.Batch, x *execution) {
 func scheduleActivity(b *pgx.Batch, x *execution, s *spec.Step) {
 	b.Queue(`
 		WITH s AS (UPDATE step_execution SET status = 'SCHEDULED' WHERE execution_id = $1 AND step_id = $2 RETURNING id)
-		`+insertTaskSQL, x.id, s.ID, s.Queue, s.Priority, s.TimeoutMS, x.now, s.Provider)
+		`+insertTaskSQL, x.id, s.ID, scoped(x.ns, s.Queue), s.Priority, s.TimeoutMS, x.now, s.Provider)
 	b.Queue(appendEventSQL, x.id, "STEP_SCHEDULED", map[string]any{"step_id": s.ID, "queue": s.Queue}, x.now)
 	markReady(x, s.Queue)
 }
@@ -39,7 +39,7 @@ func scheduleActivity(b *pgx.Batch, x *execution, s *spec.Step) {
 func scheduleCompensation(b *pgx.Batch, x *execution, s *spec.Step) {
 	b.Queue(`
 		WITH s AS (INSERT INTO step_execution (execution_id, step_id, status) VALUES ($1, $2, 'SCHEDULED') RETURNING id)
-		`+insertTaskSQL, x.id, s.ID+spec.CompensationSuffix, s.Queue, s.Priority, s.TimeoutMS, x.now, s.Provider)
+		`+insertTaskSQL, x.id, s.ID+spec.CompensationSuffix, scoped(x.ns, s.Queue), s.Priority, s.TimeoutMS, x.now, s.Provider)
 	b.Queue(appendEventSQL, x.id, "COMPENSATION_SCHEDULED", map[string]any{"step_id": s.ID, "activity": s.Compensate}, x.now)
 	markReady(x, s.Queue)
 }
@@ -135,10 +135,10 @@ func endAttempt(b *pgx.Batch, x *execution, t *taskRow, result, msg string) {
 	x.ended = append(x.ended, endedAttempt{taskID: t.id, stepID: t.stepID, attempt: t.attempts, result: result})
 }
 
-// markReady counts a task made claimable now on queue, for the transition's post-commit wake-up.
+// markReady counts a task made claimable now on queue (a step's own name for it), for the transition's post-commit wake-up.
 func markReady(x *execution, queue string) {
 	if x.ready == nil {
 		x.ready = map[string]int{}
 	}
-	x.ready[queue]++
+	x.ready[scoped(x.ns, queue)]++
 }

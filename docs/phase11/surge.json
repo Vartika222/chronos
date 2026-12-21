@@ -1,0 +1,70 @@
+{
+  "workflows": 50000,
+  "workers": 0,
+  "concurrency": 0,
+  "faults": false,
+  "finished": true,
+  "pass": true,
+  "runs": {
+    "chaos-fanout": {
+      "COMPLETED": 10000
+    },
+    "chaos-order": {
+      "COMPLETED": 19000,
+      "FAILED": 1000
+    },
+    "chaos-refund": {
+      "COMPLETED": 20000
+    }
+  },
+  "tasks_completed": 260000,
+  "seconds": 526.591887,
+  "tasks_per_sec": 493.74099073425333,
+  "peak_tasks_per_sec": 963.7333333333333,
+  "queue_wait_ms_p50_p95_p99": [
+    114429.027,
+    182366.23145,
+    184268.85738
+  ],
+  "invariants": {
+    "completed_orders_refunded": 0,
+    "duplicate_payment_calls_absorbed": 853,
+    "expected_completed": 0,
+    "failed_orders_not_refunded": 0,
+    "history_gaps": 0,
+    "lease_expiries": 247,
+    "payment_steps_without_one_charge": 0,
+    "steps_without_exactly_one_success": 0,
+    "stuck": 0,
+    "tasks_redelivered": 247,
+    "timers_fired_twice": 0,
+    "unexpected_outcomes": 0
+  },
+  "lost_acks_injected": 853,
+  "stale_reports_refused": 0,
+  "server_kill_recovery_sec": null,
+  "server_kill_recovery_p95_sec": 0,
+  "longest_gap_sec": 14.427821,
+  "fault_counts": {},
+  "timeline_tasks_per_sec_30s": [
+    133.23333333333332,
+    225.3,
+    272.8333333333333,
+    302.96666666666664,
+    684.6,
+    954.1666666666666,
+    324.2,
+    758.3666666666667,
+    109.53333333333333,
+    112.3,
+    895.3,
+    963.7333333333333,
+    313.8666666666667,
+    902.7333333333333,
+    677.8,
+    391.1666666666667,
+    644.1,
+    0.4666666666666667
+  ],
+  "events": null
+}

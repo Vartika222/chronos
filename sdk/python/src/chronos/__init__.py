@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import signal
 import threading
 import time
 import urllib.error
@@ -21,6 +22,8 @@ from typing import Any, Callable
 __all__ = ["Client", "HTTPError", "Task", "Usage", "Worker", "NonRetryable", "RetryAfter", "LeaseLost"]
 
 log = logging.getLogger("chronos")
+
+_MAX_OUTPUT = (32 << 20) - 1024  # what the server accepts in a report, less room for the fields around the output
 
 
 class HTTPError(Exception):
@@ -194,22 +197,39 @@ class Worker:
     check task.lease_lost in long loops. Its result is then dropped, and remember() raises LeaseLost."""
 
     def __init__(self, client: Client, id: str, queues: list[str], handlers: dict[str, Handler],
-                 concurrency: int = 1, heartbeat: float = 10.0):
+                 concurrency: int = 1, heartbeat: float = 10.0, drain: float = 20.0):
         if not id or not queues:
             raise ValueError("chronos: worker needs an id and queues")
         self.client, self.id, self.queues, self.handlers = client, id, queues, handlers
         self.concurrency = max(concurrency, 1)
         self.heartbeat = heartbeat  # seconds; must be well under the server's lease TTL (30s)
+        self.drain = drain  # seconds a task in flight may keep running after stop
 
     def run(self, stop: threading.Event | None = None) -> None:
-        """Polls until stop is set (or forever). After stop, polls end within the long-poll wait and
-        a task in flight still reports."""
-        stop = stop or threading.Event()
+        """Polls until stop is set (or forever). After stop, polls end within the long-poll wait, and a
+        task in flight still reports if it finishes within `drain` seconds. After that run returns; the
+        task goes to another worker once this process has exited and its lease expired.
+
+        Without a stop of your own, SIGTERM (a deploy, a scale-down) is one, if run is called in the
+        main thread and the program doesn't handle SIGTERM itself."""
+        if stop is None:
+            stop = threading.Event()
+            if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, lambda *_: stop.set())
+                try:
+                    return self.run(stop)
+                finally:
+                    signal.signal(signal.SIGTERM, signal.SIG_DFL)
         threads = [threading.Thread(target=self._loop, args=(stop,), daemon=True) for _ in range(self.concurrency)]
         for t in threads:
             t.start()
+        while not stop.is_set():
+            time.sleep(0.1)  # not stop.wait(): the SIGTERM handler runs in this thread and could deadlock on its lock
+        deadline = time.monotonic() + self.drain
         for t in threads:
-            t.join()
+            t.join(max(deadline - time.monotonic(), 0))
+        if any(t.is_alive() for t in threads):
+            log.warning("stopped with a task still running after %gs; it runs again once its lease expires", self.drain)
 
     def _loop(self, stop: threading.Event) -> None:
         while not stop.is_set():
@@ -227,35 +247,53 @@ class Worker:
     def _run(self, t: Task) -> None:
         done = threading.Event()
         threading.Thread(target=self._heartbeat, args=(t, done), daemon=True).start()
+        try:
+            report = self._handle(t)
+            if t.lease_lost.is_set():
+                log.warning("lease lost; abandoning result (task %d, step %s)", t.id, t.step_id)
+            else:
+                self._report(t, report)
+        finally:
+            done.set()  # only now: a slow report must not outlive the lease
+
+    def _handle(self, t: Task) -> dict[str, Any]:
+        """Runs the handler and returns what to report."""
         report: dict[str, Any] = {"fencing_token": t.fencing_token}
         try:
             h = self.handlers.get(t.activity)
             if h is None:
                 raise NonRetryable(f"no handler for activity {t.activity!r}")
-            report["output"] = h(t)
-        except BaseException as e:  # noqa: BLE001 — a handler's failure is the step's failure
-            if isinstance(e, (KeyboardInterrupt, SystemExit)):
-                raise
+            output = h(t)
+        except BaseException as e:  # noqa: BLE001 — a handler's failure, sys.exit() included, is the step's failure
             report["error"] = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             report["non_retryable"] = _caused_by(e, NonRetryable) is not False
             if (ra := _caused_by(e, RetryAfter)) is not False:
                 report["retry_after_ms"] = int(ra.seconds * 1000)
-        finally:
-            done.set()
-        if t.lease_lost.is_set():
-            log.warning("lease lost; abandoning result (task %d, step %s)", t.id, t.step_id)
-            return
+            return report
+        try:
+            if (size := len(json.dumps(output, allow_nan=False))) > _MAX_OUTPUT:
+                raise ValueError(f"{size} bytes, the limit is 32 MiB")
+        except Exception as e:  # noqa: BLE001 — whatever a value's encoding raises
+            return self._unsendable(t, e)
+        return report | {"output": output}
+
+    @staticmethod
+    def _unsendable(t: Task, why: Exception) -> dict[str, Any]:
+        """Fails the step for good: the handler has done its work, and running it again would repeat
+        its side effects and end the same way."""
+        return {"fencing_token": t.fencing_token, "error": f"output can't be sent: {why}", "non_retryable": True}
+
+    def _report(self, t: Task, report: dict[str, Any]) -> None:
         # Retry transient failures; a lost report is safe (the lease expires and the step reruns).
         for attempt in range(1, 4):
             try:
                 self.client._do("POST", f"/v1/tasks/{t.id}/complete", report)
                 return
-            except HTTPError as e:
-                if e.status < 500 or attempt == 3:
-                    log.warning("report failed: %s", e)
-                    return
-            except OSError as e:
-                if attempt == 3:
+            except Exception as e:  # noqa: BLE001 — must not end the worker's thread
+                status = e.status if isinstance(e, HTTPError) else 0
+                if status in (400, 413) and "output" in report:
+                    return self._report(t, self._unsendable(t, e))
+                if 400 <= status < 500 or attempt == 3:
                     log.warning("report failed: %s", e)
                     return
             time.sleep(attempt * 0.5)
@@ -269,7 +307,7 @@ class Worker:
                     t.lease_lost.set()  # a newer attempt owns this task now
                     return
                 log.warning("heartbeat failed: %s", e)
-            except OSError as e:
+            except Exception as e:  # noqa: BLE001 — a dropped connection must not end the heartbeats
                 log.warning("heartbeat failed: %s", e)
 
 

@@ -31,7 +31,7 @@ func putBlob(ctx context.Context, tx pgx.Tx, x *execution, data json.RawMessage)
 // GetBlob returns a stored output by the id in its {"$blob": id} reference.
 func (e *Engine) GetBlob(ctx context.Context, id string) (json.RawMessage, error) {
 	var data json.RawMessage
-	err := e.pool.QueryRow(ctx, `SELECT data FROM blob WHERE id = $1`, id).Scan(&data)
+	err := e.pool.QueryRow(ctx, `SELECT data FROM blob WHERE id = $1 AND EXISTS (SELECT 1 FROM workflow_execution x WHERE x.id = blob.execution_id AND x.namespace = $2)`, id, namespaceOf(ctx)).Scan(&data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("blob %s: %w", id, ErrNotFound)
 	}

@@ -38,6 +38,7 @@ type result struct {
 	StaleRefused     float64                   `json:"stale_reports_refused"` // at least: a killed server loses up to 2s of its counter
 	RecoverySec      []float64                 `json:"server_kill_recovery_sec"`
 	RecoveryP95      float64                   `json:"server_kill_recovery_p95_sec"`
+	LongestGapSec    float64                   `json:"longest_gap_sec"` // longest time in which no task completed (an outage)
 	FaultCounts      map[string]int            `json:"fault_counts"`
 	TimelineTasksSec []float64                 `json:"timeline_tasks_per_sec_30s"`
 	Events           []event                   `json:"events"`
@@ -132,6 +133,12 @@ func (x *experiment) finish(ctx context.Context, since time.Time, finished bool)
 		return err
 	}
 
+	if err := x.pool.QueryRow(ctx, `SELECT coalesce(max(gap), 0)::float8 FROM (
+		SELECT extract(epoch FROM a.ended_at - lag(a.ended_at) OVER (ORDER BY a.ended_at)) AS gap FROM `+att+` AND a.result = 'COMPLETED') g`,
+		since).Scan(&r.LongestGapSec); err != nil {
+		return err
+	}
+
 	// Recovery after a server kill: until a worker pinned to that server completes a task again.
 	for _, e := range events {
 		if e.Kind != "server_kill" {
@@ -171,9 +178,12 @@ func printResult(r result, order []string) {
 	if len(r.QueueWaitMS) == 3 {
 		fmt.Printf("queue wait:         p50 %.1fms  p95 %.1fms  p99 %.1fms (ready -> claimed; includes time behind the backlog)\n", r.QueueWaitMS[0], r.QueueWaitMS[1], r.QueueWaitMS[2])
 	}
-	fmt.Printf("faults:             %v\n", r.FaultCounts)
+	fmt.Printf("longest gap:        %.1fs without a completed task\n", r.LongestGapSec)
+	if r.Faults { // in a cluster run, deploy/kind injects the faults and nothing scrapes the servers
+		fmt.Printf("faults:             %v\n", r.FaultCounts)
+		fmt.Printf("stale reports refused (zombies): %.0f\n", r.StaleRefused)
+	}
 	fmt.Printf("lost acks injected: %d\n", r.LostAcks)
-	fmt.Printf("stale reports refused (zombies): %.0f\n", r.StaleRefused)
 	if len(r.RecoverySec) > 0 {
 		fmt.Printf("server kill recovery: p95 %.1fs over %d kills\n", r.RecoveryP95, len(r.RecoverySec))
 	}

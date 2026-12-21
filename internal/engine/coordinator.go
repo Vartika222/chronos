@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"chronos/spec"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // RegisterWorkflow stores a new immutable version. Re-registering a spec identical to the
@@ -21,14 +18,15 @@ func (e *Engine) RegisterWorkflow(ctx context.Context, w spec.Workflow) (int, er
 	if err := w.Validate(); err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	ns := namespaceOf(ctx)
 	var version int
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, w.Name); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, scoped(ns, w.Name)); err != nil {
 			return err
 		}
 		var same bool
-		err := tx.QueryRow(ctx, `SELECT version, spec = $2 FROM workflow_definition WHERE name = $1 ORDER BY version DESC LIMIT 1`,
-			w.Name, w).Scan(&version, &same)
+		err := tx.QueryRow(ctx, `SELECT version, spec = $2 FROM workflow_definition WHERE name = $1 AND namespace = $3 ORDER BY version DESC LIMIT 1`,
+			w.Name, w, ns).Scan(&version, &same)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -36,7 +34,7 @@ func (e *Engine) RegisterWorkflow(ctx context.Context, w spec.Workflow) (int, er
 			return nil
 		}
 		version++
-		_, err = tx.Exec(ctx, `INSERT INTO workflow_definition (name, version, spec) VALUES ($1, $2, $3)`, w.Name, version, w)
+		_, err = tx.Exec(ctx, `INSERT INTO workflow_definition (name, version, spec, namespace) VALUES ($1, $2, $3, $4)`, w.Name, version, w, ns)
 		return err
 	})
 	return version, err
@@ -55,14 +53,6 @@ type StartRequest struct {
 // StartExecution creates an execution and schedules its root steps in one transaction.
 // With an IdempotencyKey, repeating the same request returns the original execution id.
 func (e *Engine) StartExecution(ctx context.Context, r StartRequest) (string, error) {
-	id, err := e.start(ctx, r)
-	if isUniqueViolation(err, "idempotency_record_pkey") {
-		id, err = e.start(ctx, r) // a concurrent duplicate committed first; this run finds its record
-	}
-	return id, err
-}
-
-func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	var input any
 	if len(r.Input) > 0 {
 		if !json.Valid(r.Input) {
@@ -77,40 +67,16 @@ func (e *Engine) start(ctx context.Context, r StartRequest) (string, error) {
 	if r.Timeout > 0 {
 		req = fmt.Appendf(req, "\x00%d", r.Timeout) // only when set, so hashes of earlier requests still match
 	}
-	h := sha256.Sum256(req)
-	reqHash := hex.EncodeToString(h[:])
-
-	if r.IdempotencyKey != "" {
-		var prevHash string
-		var resp struct {
-			ID string `json:"id"`
-		}
-		err := e.pool.QueryRow(ctx, `SELECT request_hash, response FROM idempotency_record WHERE key = $1`, r.IdempotencyKey).Scan(&prevHash, &resp)
-		if err == nil {
-			if prevHash != reqHash {
-				return "", fmt.Errorf("%w: idempotency key reused with a different request", ErrConflict)
-			}
-			return resp.ID, nil
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
+	key := startKey(namespaceOf(ctx), r.IdempotencyKey)
+	if r.retryOf != "" {
+		key = retryKey(r.retryOf)
 	}
-
-	var id string
-	err := e.transition(ctx, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(tx pgx.Tx, x *execution, _ *taskRow) error {
-		id = x.id
-		if err := appendEvent(ctx, tx, x, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version}); err != nil {
-			return err
-		}
-		if r.IdempotencyKey == "" {
-			return nil
-		}
-		// A concurrent duplicate that commits first makes this insert fail; StartExecution retries and finds it.
-		_, err := tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
-			r.IdempotencyKey, reqHash, map[string]string{"id": id})
-		return err
+	var created string
+	id, err := e.once(ctx, key, req, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(tx pgx.Tx, x *execution) error {
+		created = x.id
+		return appendEvent(ctx, tx, x, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version})
 	})
-	if err == nil {
+	if err == nil && id == created { // not a repeat
 		e.metrics.started.WithLabelValues(r.Workflow).Inc()
 	}
 	return id, err
@@ -127,7 +93,7 @@ func (e *Engine) Retry(ctx context.Context, id string) (string, error) {
 	var timeout float64
 	err := e.pool.QueryRow(ctx, `
 		SELECT def_name, def_version, status, input, coalesce(extract(epoch FROM deadline_at - created_at), 0)::float8
-		FROM workflow_execution WHERE id = $1`, id).Scan(&name, &version, &status, &input, &timeout)
+		FROM workflow_execution WHERE id = $1 AND namespace = $2`, id, namespaceOf(ctx)).Scan(&name, &version, &status, &input, &timeout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	} else if err != nil {
@@ -138,7 +104,7 @@ func (e *Engine) Retry(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("%w: only a run that ended without completing can be retried; this one is %s", ErrConflict, status)
 	}
 	return e.StartExecution(ctx, StartRequest{Workflow: name, Version: version, Input: input,
-		Timeout: time.Duration(timeout * float64(time.Second)), IdempotencyKey: "chronos:retry:" + id, retryOf: id})
+		Timeout: time.Duration(timeout * float64(time.Second)), retryOf: id})
 }
 
 // advance starts every pending step whose dependencies have all completed, and completes the
@@ -305,9 +271,4 @@ func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *ta
 		return compensateNext(ctx, tx, x)
 	}
 	return end(ctx, tx, x, StatusFailed, fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))
-}
-
-func isUniqueViolation(err error, constraint string) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == constraint
 }

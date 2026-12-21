@@ -421,6 +421,50 @@ func TestWakeUpPassedOnWhenClaimingAnotherQueue(t *testing.T) {
 	}
 }
 
+// A pass that can't finish (here: a locked run; in a failover: a database that stopped answering) gives up
+// after PassTimeout instead of hanging its loop, and the next pass does the work.
+func TestBackgroundPassesGiveUpWhenTheDatabaseHangs(t *testing.T) {
+	pool := testdb.New(t)
+	e := engine.New(pool, slog.New(slog.DiscardHandler)) // not Run: its own loops would take the work first
+	e.PassTimeout = 200 * time.Millisecond
+	ctx := context.Background()
+	start(t, e, spec.Workflow{Name: "both", Steps: []spec.Step{
+		{ID: "pay", Queue: "q", Retry: fastRetry(3)}, {ID: "nap", Type: spec.Timer, DurationMS: 1}}})
+	poll(t, e, "w1")
+	if _, err := pool.Exec(ctx, `UPDATE task SET lease_expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond) // the timer is due
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workflow_execution FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	for name, pass := range map[string]func(context.Context) (int, error){"sweep": e.SweepOnce, "timers": e.FireTimersOnce} {
+		done := make(chan error, 1)
+		go func() { _, err := pass(ctx); done <- err }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s: err = %v, want deadline exceeded", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s hung", name)
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.PassTimeout = 30 * time.Second
+	for name, pass := range map[string]func(context.Context) (int, error){"sweep": e.SweepOnce, "timers": e.FireTimersOnce} {
+		if n, err := pass(ctx); err != nil || n != 1 {
+			t.Errorf("%s after the hang: %d, %v; want 1", name, n, err)
+		}
+	}
+}
+
 // Every move out of LEASED bumps the fencing token, so the status check is never the only guard,
 // and the worker that held the lease is rejected afterwards.
 func TestEveryMoveOutOfLeasedBumpsToken(t *testing.T) {

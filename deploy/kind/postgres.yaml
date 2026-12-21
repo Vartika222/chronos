@@ -1,0 +1,22 @@
+# Three-node Postgres (CloudNativePG). It stands in for Cloud SQL HA in the failover test.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: chronos-db
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  storage: {size: 8Gi}
+  resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 1Gi}}
+  bootstrap: {initdb: {database: chronos, owner: chronos}}
+  postgresql:
+    # A commit returns only once a standby has it, so a failover can't lose work Chronos has
+    # acknowledged. The default is asynchronous. "required": with no standby left, writes wait.
+    synchronous: {method: any, number: 1, dataDurability: required}
+    parameters:
+      max_connections: "200"
+      shared_buffers: 256MB
+      max_wal_size: 4GB
+      # What a killed instance can still catch up from: there is no WAL archive here. The default, 512MB,
+      # was too little under load: the old primary never rejoined and only one standby was left.
+      wal_keep_size: 3GB

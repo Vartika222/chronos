@@ -1,0 +1,28 @@
+server:
+  image: chronos-server:dev
+  replicas: 2
+  env: {} # e.g. CHRONOS_PROVIDER_LIMITS: "anthropic=4"
+  resources:
+    requests: {cpu: 250m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
+# Existing Secrets; the chart never holds a credential.
+database: # a postgres:// URL. Behind a failover, it must resolve to the current primary.
+  secret: chronos-db-app
+  key: uri
+apiKey: # the operator's key (CHRONOS_API_KEY); tenants' keys live in the database
+  secret: chronos-api-key
+  key: key
+
+# One Deployment per entry. Each pod gets CHRONOS_URL and CHRONOS_API_KEY.
+workers: []
+# - name: orders
+#   image: my-orders-worker:1.2.3
+#   args: []
+#   queue: orders      # a tenant's queue is "<namespace>/<queue>"
+#   concurrency: 8     # tasks one pod runs at once: KEDA aims for one pod per this many open tasks
+#   min: 1             # 0 = no pods while the queue is empty
+#   max: 20
+#   apiKey: {secret: orders-key, key: key}  # default: the operator's key
+#   drainSeconds: 45   # must exceed the SDK's Drain (20s) plus 10s to report
+#   resources: {}

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"chronos/internal/engine"
@@ -28,11 +30,18 @@ type server struct {
 	log *slog.Logger
 }
 
-// Handler returns the API. If apiKey is non-empty, every /v1 request needs "Authorization: Bearer <apiKey>".
+// Handler returns the API. "Authorization: Bearer <key>" picks the namespace a /v1 request acts in:
+// apiKey, the operator's, is the default namespace; any other key must be a tenant's (Engine.CreateKey).
+// If apiKey is empty, requests without a key act in the default namespace too.
 func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	s := &server{e: e, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { // ready = can reach Postgres
+		if err := e.Ping(r.Context()); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
 	mux.Handle("GET /metrics", e.MetricsHandler()) // Prometheus scrapes without the API key, like /healthz
 	v1 := http.NewServeMux()
 	v1.HandleFunc("POST /v1/workflows", s.registerWorkflow)
@@ -52,21 +61,31 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("POST /v1/tasks/{id}/memo", s.saveMemo)
 	v1.HandleFunc("GET /v1/blobs/{id}", s.blob)
 	v1.HandleFunc("GET /v1/workers", s.workers)
-	mux.Handle("/v1/", auth(apiKey, v1))
+	mux.Handle("/v1/", s.auth(apiKey, v1))
 	return mux
 }
 
-func auth(key string, next http.Handler) http.Handler {
-	if key == "" {
-		return next
-	}
-	want := []byte("Bearer " + key)
+func (s *server) auth(operator string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+		header := r.Header.Get("Authorization")
+		key, bearer := strings.CutPrefix(header, "Bearer ")
+		if header != "" && !bearer {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		ns := engine.DefaultNamespace
+		// A wrong key is refused even when keys are optional, so a revoked tenant key can't fall through to the default namespace.
+		if key == "" && operator != "" || key != "" && (operator == "" || subtle.ConstantTimeCompare([]byte(key), []byte(operator)) != 1) {
+			var err error
+			if ns, err = s.e.Authenticate(r.Context(), key); errors.Is(err, engine.ErrNotFound) {
+				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			} else if err != nil {
+				s.reply(w, r, nil, err)
+				return
+			}
+		}
+		next.ServeHTTP(w, r.WithContext(engine.WithNamespace(r.Context(), ns)))
 	})
 }
 
@@ -222,7 +241,7 @@ func (s *server) complete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		FencingToken int64           `json:"fencing_token"`
 		Output       json.RawMessage `json:"output"`
-		Error        string          `json:"error"` // non-empty = the attempt failed
+		Error        *string         `json:"error"` // present, even if empty = the attempt failed
 		NonRetryable bool            `json:"non_retryable"`
 		RetryAfterMS int64           `json:"retry_after_ms"` // > 0: retry after this instead of the step's backoff (e.g. a 429's Retry-After)
 	}
@@ -231,8 +250,8 @@ func (s *server) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	if req.Error != "" {
-		err = s.e.FailTask(r.Context(), id, req.FencingToken, req.Error, req.NonRetryable, time.Duration(req.RetryAfterMS)*time.Millisecond)
+	if req.Error != nil {
+		err = s.e.FailTask(r.Context(), id, req.FencingToken, cmp.Or(*req.Error, "unknown error"), req.NonRetryable, time.Duration(req.RetryAfterMS)*time.Millisecond)
 	} else {
 		err = s.e.CompleteTask(r.Context(), id, req.FencingToken, req.Output)
 	}
@@ -307,6 +326,9 @@ func (s *server) reply(w http.ResponseWriter, r *http.Request, v any, err error)
 		code = http.StatusNotFound
 	case errors.Is(err, engine.ErrInvalid):
 		code = http.StatusBadRequest
+	case errors.Is(err, engine.ErrQuota):
+		code = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", "5")
 	case errors.Is(err, engine.ErrConflict), errors.Is(err, engine.ErrStaleToken):
 		code = http.StatusConflict
 	case r.Context().Err() != nil:

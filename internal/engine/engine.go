@@ -18,6 +18,7 @@ import (
 	"chronos/spec"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -39,6 +40,7 @@ type Engine struct {
 	SweepInterval time.Duration // how often expired leases are reclaimed
 	PollRecheck   time.Duration // long-poll recheck when no NOTIFY arrives (catches backoffs coming due)
 	TimerInterval time.Duration // how often due timers are fired (timers fire within about this of their due time)
+	PassTimeout   time.Duration // limit on one pass of a background loop: a query to a database host that vanished mid-failover could otherwise hang it for 15 minutes (TCP retries)
 
 	// Clock is the time every lease, backoff, timer and deadline is measured on. nil (the default)
 	// means Postgres now(), the one clock all servers share; tests set a fake one to jump time.
@@ -46,7 +48,8 @@ type Engine struct {
 	Clock Clock
 
 	// ProviderLimits caps how many tasks of each provider (a step's provider field) are leased at
-	// once, across every worker and server. A provider not listed has no limit. Set it before Run.
+	// once per namespace, across every worker and server, so one tenant can't use up another's share.
+	// A provider not listed has no limit. Set it before Run.
 	// shortcut: per-server config, so every server must be given the same limits; move to a table if they need to change live.
 	ProviderLimits map[string]int
 
@@ -55,8 +58,10 @@ type Engine struct {
 
 	metrics *metrics
 
-	defs sync.Map // "name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
-	seen sync.Map // worker id -> seenWorker: last registry write from Poll
+	defs sync.Map      // "namespace/name@version" -> *spec.Workflow; definitions are immutable, so caching is safe
+	keys sync.Map      // SHA-256 of an API key -> cachedKey
+	auth chan struct{} // slots for looking up keys not in the cache
+	seen sync.Map      // worker id -> seenWorker: last registry write from Poll
 
 	id        string // this instance, so it can ignore its own NOTIFYs
 	waiters   waiters
@@ -68,8 +73,8 @@ type Engine struct {
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 	e := &Engine{
 		pool: pool, log: log,
-		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second, TimerInterval: 500 * time.Millisecond,
-		id: rand.Text(), pending: map[string]int{}, notify: make(chan struct{}, 1),
+		LeaseTTL: 30 * time.Second, SweepInterval: 2 * time.Second, PollRecheck: time.Second, TimerInterval: 500 * time.Millisecond, PassTimeout: 30 * time.Second,
+		id: rand.Text(), pending: map[string]int{}, notify: make(chan struct{}, 1), auth: make(chan struct{}, maxKeyLookups),
 	}
 	e.metrics = newMetrics(e)
 	return e
@@ -109,6 +114,21 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
+// Ping reports whether Postgres answers within 2 seconds. It opens its own connection: waiting for one
+// of the pool's would call a busy server unready.
+func (e *Engine) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, e.pool.Config().ConnConfig)
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "53300" {
+		return nil // too_many_connections: up, and the pool already has its own
+	} else if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	return conn.Ping(ctx)
+}
+
 func (e *Engine) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, e.pool, fn)
 }
@@ -117,15 +137,15 @@ type queryer interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-func (e *Engine) workflow(ctx context.Context, q queryer, name string, version int) (*spec.Workflow, error) {
-	key := fmt.Sprintf("%s@%d", name, version)
+func (e *Engine) workflow(ctx context.Context, q queryer, ns, name string, version int) (*spec.Workflow, error) {
+	key := fmt.Sprintf("%s/%s@%d", ns, name, version)
 	if w, ok := e.defs.Load(key); ok {
 		return w.(*spec.Workflow), nil
 	}
 	var raw []byte
-	err := q.QueryRow(ctx, `SELECT spec FROM workflow_definition WHERE name = $1 AND version = $2`, name, version).Scan(&raw)
+	err := q.QueryRow(ctx, `SELECT spec FROM workflow_definition WHERE namespace = $1 AND name = $2 AND version = $3`, ns, name, version).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("workflow %s: %w", key, ErrNotFound)
+		return nil, fmt.Errorf("workflow %s@%d: %w", name, version, ErrNotFound)
 	} else if err != nil {
 		return nil, err
 	}

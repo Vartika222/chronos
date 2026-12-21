@@ -1,3 +1,5 @@
+import os
+import signal
 import threading
 import time
 import uuid
@@ -165,3 +167,25 @@ def test_bad_api_key_is_rejected(client):
     with pytest.raises(HTTPError) as e:
         Client(client.url, "wrong").get_execution(str(uuid.uuid4()))
     assert e.value.status == 401 or not client.api_key  # an open server has no key to get wrong
+
+
+def test_sigterm_finishes_the_task_in_flight():
+    """No server needed: a deploy or scale-down sends SIGTERM to a worker started with a plain run()."""
+    reports = []
+
+    class Fake:
+        def _do(self, method, path, body=None, headers=None):
+            if path.endswith("/complete"):
+                reports.append(body)
+                return 200, {}
+            assert not reports, "polled again after SIGTERM"
+            return 200, {"id": 1, "execution_id": "x", "step_id": "a", "activity": "a", "attempt": 1, "fencing_token": 1}
+
+    def handler(t):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.3)
+        return "done"
+
+    Worker(Fake(), "w", ["q"], {"a": handler}).run()
+    assert [r["output"] for r in reports] == ["done"]
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # put back

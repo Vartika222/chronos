@@ -1,0 +1,30 @@
+# The experiment's driver (cmd/chaos -role cluster): starts the runs, hosts the fake payment provider,
+# checks the invariants. run.sh fills in WORKFLOWS.
+apiVersion: v1
+kind: Service
+metadata: {name: chaos-driver}
+spec:
+  selector: {app: chaos-driver}
+  ports: [{port: 8383}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: chaos-driver}
+spec:
+  backoffLimit: 0 # the payment ledger is in this pod's memory, so a restart can't resume
+  template:
+    metadata: {labels: {app: chaos-driver}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: driver
+          image: chronos-chaos:dev
+          args: [-role, cluster, -server, "http://chronos:8080", -workflows, "WORKFLOWS", -timeout, 45m, -report, /tmp/report.json]
+          command: [sh, -c, 'chaos "$@"; code=$?; echo; echo "--- report"; cat /tmp/report.json; exit $code', chaos]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: chronos-db-app, key: uri}}}
+            - {name: CHRONOS_API_KEY, valueFrom: {secretKeyRef: {name: chronos-api-key, key: key}}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 1Gi}}

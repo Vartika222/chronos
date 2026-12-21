@@ -1,0 +1,66 @@
+{{- range .Values.workers }}
+{{- $name := printf "%s-%s" $.Release.Name .name }}
+{{- $key := .apiKey | default $.Values.apiKey }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: &labels {app.kubernetes.io/name: chronos-worker, app.kubernetes.io/instance: {{ $name }}}
+spec:
+  # no replicas: KEDA owns the count
+  selector: {matchLabels: *labels}
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      # On SIGTERM a worker stops polling, finishes its tasks and reports them (Worker.Drain).
+      terminationGracePeriodSeconds: {{ .drainSeconds | default 45 }}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: {{ .image }}
+          args: {{- toYaml (.args | default list) | nindent 12 }}
+          env:
+            - {name: CHRONOS_URL, value: "http://{{ $.Release.Name }}:8080"}
+            - name: CHRONOS_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ $key.secret }}, key: {{ $key.key }}}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {{- toYaml (.resources | default dict) | nindent 12 }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef: {name: {{ $name }}}
+  pollingInterval: 5
+  minReplicaCount: {{ if kindIs "invalid" .min }}1{{ else }}{{ .min }}{{ end }} # not "default", which turns 0 into 1
+  maxReplicaCount: {{ .max | default 20 }}
+  # If the database can't be asked (a failover), keep the pods there are.
+  fallback: {failureThreshold: 3, replicas: {{ .max | default 20 }}, behavior: currentReplicas}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Pods, value: 5, periodSeconds: 15}]}
+        scaleDown: {stabilizationWindowSeconds: 60}
+  triggers:
+    - type: postgresql
+      metricType: AverageValue
+      metadata:
+        # Running tasks count too: on READY alone, pods would be removed while still working.
+        query: >-
+          SELECT count(*) FROM task WHERE queue = '{{ .queue }}'
+          AND (status = 'LEASED' OR status = 'READY' AND available_at <= now())
+        targetQueryValue: {{ .concurrency | default 1 | quote }}
+      authenticationRef: {name: {{ $.Release.Name }}-queue-depth}
+---
+{{- end }}
+{{- if .Values.workers }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-queue-depth
+spec:
+  secretTargetRef: [{parameter: connection, name: {{ .Values.database.secret }}, key: {{ .Values.database.key }}}]
+{{- end }}

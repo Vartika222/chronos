@@ -1,0 +1,10 @@
+# The cluster experiment (deploy/kind/run.sh): cmd/chaos workers, scaled by KEDA from 1 to 20 pods.
+workers:
+  - name: chaos
+    image: chronos-chaos:dev
+    args: [-role, worker, -server, "http://chronos:8080", -payment, "http://chaos-driver:8383", -concurrency, "8"]
+    queue: chaos
+    concurrency: 8
+    min: 1
+    max: 20
+    resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}

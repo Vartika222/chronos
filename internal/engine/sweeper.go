@@ -12,6 +12,8 @@ import (
 // heartbeating) or whose attempt ran past the step's timeout (TIMED_OUT). Each becomes a failed
 // attempt that is retried or failed per the step's retry policy. Safe to run on every server at once.
 func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
+	ctx, cancel := context.WithTimeout(everyNamespace(ctx), e.PassTimeout)
+	defer cancel()
 	rows, err := e.pool.Query(ctx, `
 		SELECT id FROM task WHERE status = 'LEASED' AND lease_expires_at < coalesce($1::timestamptz, now())
 		UNION

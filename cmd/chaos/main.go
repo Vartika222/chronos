@@ -33,7 +33,7 @@ import (
 )
 
 func main() {
-	role := flag.String("role", "", "internal: \"worker\" runs one worker process")
+	role := flag.String("role", "", "\"cluster\" drives a run against -server from inside Kubernetes (deploy/kind); internal: \"worker\" runs one worker process")
 	id := flag.String("id", "", "worker: id")
 	server := flag.String("server", "", "worker: chronos server URL")
 	paymentURL := flag.String("payment", "", "worker: fake payment provider URL")
@@ -48,9 +48,15 @@ func main() {
 	flag.Parse()
 
 	var err error
-	if *role == "worker" {
+	switch *role {
+	case "worker":
+		if *id == "" {
+			*id, _ = os.Hostname() // in Kubernetes, the pod's name
+		}
 		err = runWorker(*id, *server, *paymentURL, *concurrency)
-	} else {
+	case "cluster":
+		err = runCluster(*server, ":8383", config{n: *n, timeout: *timeout, report: *report})
+	default:
 		err = run(config{n: *n, workers: *workers, concurrency: *concurrency, faults: *faults,
 			timeout: *timeout, report: *report, scale: *scale, direct: *direct})
 	}

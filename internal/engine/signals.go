@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,31 +26,8 @@ func (e *Engine) Signal(ctx context.Context, execID, name string, payload json.R
 		}
 		data = payload
 	}
-	err := e.signal(ctx, execID, name, data, payload, idempotencyKey)
-	if isUniqueViolation(err, "idempotency_record_pkey") {
-		err = e.signal(ctx, execID, name, data, payload, idempotencyKey) // a concurrent duplicate committed first
-	}
-	return err
-}
-
-func (e *Engine) signal(ctx context.Context, execID, name string, data any, payload json.RawMessage, idempotencyKey string) error {
-	key := ""
-	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s", name, payload))
-	reqHash := hex.EncodeToString(h[:])
-	if idempotencyKey != "" {
-		key = "signal:" + execID + ":" + idempotencyKey // namespaced: start keys share the table
-		var prevHash string
-		err := e.pool.QueryRow(ctx, `SELECT request_hash FROM idempotency_record WHERE key = $1`, key).Scan(&prevHash)
-		if err == nil {
-			if prevHash != reqHash {
-				return fmt.Errorf("%w: idempotency key reused with a different signal", ErrConflict)
-			}
-			return nil
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-	}
-	return e.transition(ctx, e.existingExecution(execID), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	request := fmt.Appendf(nil, "%s\x00%s", name, payload)
+	_, err := e.once(ctx, signalKey(execID, idempotencyKey), request, e.existingExecution(execID), func(tx pgx.Tx, x *execution) error {
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO signal (execution_id, name, payload, created_at) VALUES ($1, $2, $3, coalesce($4::timestamptz, now())) RETURNING id`,
 			x.id, name, data, x.now).Scan(&id); err != nil {
@@ -74,12 +49,9 @@ func (e *Engine) signal(ctx context.Context, execID, name string, data any, payl
 				break // delivered to the first waiting step
 			}
 		}
-		if key == "" {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, '{}')`, key, reqHash)
-		return err
+		return nil
 	})
+	return err
 }
 
 // deliverSignal gives the oldest buffered signal named s.Signal to step s if s is WAITING, completing

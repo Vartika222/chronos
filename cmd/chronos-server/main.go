@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -33,10 +34,66 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if len(os.Args) > 1 {
+		if err := admin(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "chronos-server:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
+}
+
+const adminUsage = `usage (with DATABASE_URL set):
+  chronos-server key create <namespace>       create a tenant's API key and print it once
+  chronos-server key revoke <key id>
+  chronos-server quota <namespace> <max open runs, 0 = no limit>`
+
+// admin runs one operator command: tenants are managed from the server's own shell, not over the API.
+func admin(args []string, out io.Writer) error {
+	ctx := context.Background()
+	open := func() (*engine.Engine, func(), error) {
+		url := os.Getenv("DATABASE_URL")
+		if url == "" {
+			return nil, nil, errors.New("DATABASE_URL is required")
+		}
+		pool, err := db.Open(ctx, url)
+		if err != nil {
+			return nil, nil, err
+		}
+		return engine.New(pool, slog.New(slog.DiscardHandler)), pool.Close, nil
+	}
+	switch {
+	case len(args) == 3 && args[0] == "key" && (args[1] == "create" || args[1] == "revoke"):
+		e, done, err := open()
+		if err != nil {
+			return err
+		}
+		defer done()
+		if args[1] == "revoke" {
+			return e.RevokeKey(ctx, args[2])
+		}
+		id, key, err := e.CreateKey(ctx, args[2])
+		if err == nil {
+			_, err = fmt.Fprintf(out, "id:  %s\nkey: %s\n", id, key)
+		}
+		return err
+	case len(args) == 3 && args[0] == "quota":
+		n, err := strconv.Atoi(args[2])
+		if err != nil {
+			return errors.New(adminUsage)
+		}
+		e, done, err := open()
+		if err != nil {
+			return err
+		}
+		defer done()
+		return e.SetQuota(ctx, args[1], n)
+	}
+	return errors.New(adminUsage)
 }
 
 func run(log *slog.Logger) error {

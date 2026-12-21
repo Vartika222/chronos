@@ -70,7 +70,7 @@ func shape(i int) (name string, input map[string]any) {
 func runWorker(id, server, paymentURL string, concurrency int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &chronos.Client{URL: server, HTTP: &http.Client{Timeout: 45 * time.Second,
+	c := &chronos.Client{URL: server, APIKey: os.Getenv("CHRONOS_API_KEY"), HTTP: &http.Client{Timeout: 45 * time.Second,
 		Transport: &http.Transport{MaxIdleConnsPerHost: 256}}}
 	pay := &http.Client{Timeout: 5 * time.Second}
 

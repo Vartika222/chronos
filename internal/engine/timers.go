@@ -45,6 +45,8 @@ const (
 // fireTimerBatch fires the timerBatch longest-overdue timers (or all, if fewer). It returns how many it fired
 // and how many it listed (fewer than timerBatch means none were left).
 func (e *Engine) fireTimerBatch(ctx context.Context) (int, int, error) {
+	ctx, cancel := context.WithTimeout(everyNamespace(ctx), e.PassTimeout)
+	defer cancel()
 	rows, err := e.pool.Query(ctx, `
 		SELECT id, execution_id FROM timer
 		WHERE status = 'PENDING' AND fire_at <= coalesce($1::timestamptz, now())

@@ -8,6 +8,8 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 
 **Step lifecycle**: a step's statuses (`PENDING`, `SCHEDULED`, `WAITING`, `COMPLETED`, `FAILED`, `CANCELLED`), its task's (`READY`, `LEASED`, `DONE`, `CANCELLED`), and every move between them made inside a Transition: create, schedule, wait, complete, requeue, give up, cancel. It is the only code that writes those rows there, and each move writes its status along with its history event. Every move out of `LEASED` bumps the task's fencing token, and every newly ready task is counted for the post-commit wake-up. Its functions only queue SQL onto the caller's batch. The claim and heartbeat (dispatcher.go) are outside it. Lives in `internal/engine/steps.go`.
 
+**Idempotent request**: a Transition a client may safely repeat under an idempotency key: starting a run, sending a signal, or a Run retry (keyed by its run). It happens at most once per key: the record of its answer commits with the change, and a repeat gets that answer, even one that raced the first. The same key with a different request is refused. A worker's report isn't one; its fencing token does that job. Lives in `internal/engine/idempotency.go`.
+
 **Timer**: a durable wait, stored as a row in `timer`. A timer step's wait has kind `STEP`, and a workflow deadline has kind `DEADLINE`. Any server fires a due timer in a Transition that re-checks it under the execution lock, so it fires once.
 
 **Signal**: an external event delivered to an execution by name (`POST /v1/executions/{id}/signals`). It is buffered until a `signal-wait` step with that name is waiting, then completes that step with the signal's payload as its output.
@@ -26,7 +28,7 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 
 **Execution trace**: the OpenTelemetry trace of one run: a span per attempt and a child span per saved call. Its trace id is the execution id. Lives in `internal/engine/observe.go`, with the metrics.
 
-**Provider**: the external service an activity step calls (`provider` field, e.g. `anthropic`). `CHRONOS_PROVIDER_LIMITS` caps how many of a provider's tasks are leased at once, across all workers and servers.
+**Provider**: the external service an activity step calls (`provider` field, e.g. `anthropic`). `CHRONOS_PROVIDER_LIMITS` caps how many of a provider's tasks are leased at once in each namespace, across all workers and servers.
 
 **Blob**: a step output over 64 KiB, stored once and referenced as `{"$blob": id}` so claims stay small. Lives in `internal/engine/blob.go`.
 
@@ -35,3 +37,13 @@ Domain terms used in code, docs and reviews. Add a term when a module is named a
 **Invariant checker**: `chaos/invariants.sql`, run after every chaos run: no run stuck, one successful attempt per step of a completed run, one charge per payment step, a refund for every failed order's charge, no history gaps, no timer fired twice.
 
 **Zombie**: a worker that lost its lease (paused, partitioned, slow) but doesn't know yet. Its late reports carry an old fencing token and are refused, counted in `chronos_stale_reports_total`.
+
+**Tenant**: a namespace with API keys and, optionally, a quota. Its definitions, runs, tasks, blobs and workers are invisible to other tenants. The operator's key, and Go code that names no tenant, act in the namespace `default`; only the engine's sweeper and timers reach every tenant (ADR 0007). Lives in `internal/engine/tenant.go`.
+
+**Quota**: the most runs a tenant may have open (`RUNNING` or `COMPENSATING`) at once. A start over it is refused with 429.
+
+**Worker protocol**: how a worker and the server deal with one task: poll, heartbeat until the report is delivered, report a result or a failure, retry a report the server couldn't take, drain on shutdown. A report with an `error` field, even an empty one, is a failure; an output that can't be sent fails the step for good. The Go and Python SDKs implement it, and both must pass `sdk/protocol/scenarios.json`.
+
+**Drain**: what a worker does on SIGTERM: stop polling, finish the tasks in flight (up to `Worker.Drain`, or `drain` in Python, 20 seconds by default), report them, exit.
+
+**Failover**: the Postgres primary dies and a standby takes over. Chronos answers errors meanwhile (`/readyz` is 503) and continues with everything it had confirmed (ADR 0008).

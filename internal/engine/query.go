@@ -63,7 +63,7 @@ type Worker struct {
 }
 
 func (e *Engine) GetWorkflow(ctx context.Context, name string, version int) (*spec.Workflow, error) {
-	return e.workflow(ctx, e.pool, name, version)
+	return e.workflow(ctx, e.pool, namespaceOf(ctx), name, version)
 }
 
 func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error) {
@@ -71,7 +71,7 @@ func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error
 	err := e.pool.QueryRow(ctx, `
 		SELECT namespace, def_name, def_version, status, input, output, coalesce(error, ''), deadline_at, created_at, updated_at,
 		       coalesce(retry_of::text, ''), coalesce((SELECT r.id::text FROM workflow_execution r WHERE r.retry_of = x.id LIMIT 1), '')
-		FROM workflow_execution x WHERE id = $1`, id).
+		FROM workflow_execution x WHERE id = $1 AND namespace = $2`, id, namespaceOf(ctx)).
 		Scan(&x.Namespace, &x.Workflow, &x.Version, &x.Status, &x.Input, &x.Output, &x.Error, &x.Deadline, &x.CreatedAt, &x.UpdatedAt,
 			&x.RetryOf, &x.RetriedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -105,6 +105,9 @@ func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error
 }
 
 func (e *Engine) History(ctx context.Context, id string) ([]Event, error) {
+	if err := e.visibleRun(ctx, id); err != nil {
+		return nil, err
+	}
 	rows, err := e.pool.Query(ctx, `SELECT seq, type, data, at FROM history_event WHERE execution_id = $1 ORDER BY seq`, id)
 	if err != nil {
 		return nil, err
@@ -113,11 +116,18 @@ func (e *Engine) History(ctx context.Context, id string) ([]Event, error) {
 }
 
 func (e *Engine) Workers(ctx context.Context) ([]Worker, error) {
-	rows, err := e.pool.Query(ctx, `SELECT id, queues, last_heartbeat, status FROM worker ORDER BY id`)
+	rows, err := e.pool.Query(ctx, `
+		SELECT id, queues, last_heartbeat, status FROM worker WHERE namespace = $1 ORDER BY id`, namespaceOf(ctx))
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Worker])
+	ws, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Worker])
+	for _, w := range ws {
+		for i, q := range w.Queues {
+			w.Queues[i] = unscoped(namespaceOf(ctx), q)
+		}
+	}
+	return ws, err
 }
 
 // ExecutionSummary is one row of the execution list (no input, output or steps).
@@ -140,8 +150,8 @@ func (e *Engine) ListExecutions(ctx context.Context, status, workflow string, li
 		SELECT id, def_name, def_version, status, coalesce(error, ''), created_at, updated_at, coalesce(retry_of::text, ''),
 		       coalesce((SELECT sum(m.cost_usd) FROM step_memo m WHERE m.execution_id = workflow_execution.id), 0)::float8
 		FROM workflow_execution
-		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR def_name = $2)
-		ORDER BY created_at DESC, id LIMIT $3`, status, workflow, limit)
+		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR def_name = $2) AND namespace = $4
+		ORDER BY created_at DESC, id LIMIT $3`, status, workflow, limit, namespaceOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +171,9 @@ type Attempt struct {
 
 // Attempts returns every attempt of every step of an execution, oldest first.
 func (e *Engine) Attempts(ctx context.Context, id string) ([]Attempt, error) {
+	if err := e.visibleRun(ctx, id); err != nil {
+		return nil, err
+	}
 	rows, err := e.pool.Query(ctx, `
 		SELECT s.step_id, a.attempt_no, a.worker_id, a.started_at, a.ended_at, coalesce(a.result, ''), coalesce(a.error, '')
 		FROM attempt a JOIN task t ON t.id = a.task_id JOIN step_execution s ON s.id = t.step_execution_id
@@ -174,7 +187,8 @@ func (e *Engine) Attempts(ctx context.Context, id string) ([]Attempt, error) {
 // CountExecutions returns how many executions are in each status, counting only those created at or after since
 // (the zero time counts all).
 func (e *Engine) CountExecutions(ctx context.Context, since time.Time) (map[string]int, error) {
-	rows, err := e.pool.Query(ctx, `SELECT status, count(*) FROM workflow_execution WHERE created_at >= $1 GROUP BY status`, since)
+	rows, err := e.pool.Query(ctx, `SELECT status, count(*) FROM workflow_execution
+		WHERE created_at >= $1 AND namespace = $2 GROUP BY status`, since, namespaceOf(ctx))
 	if err != nil {
 		return nil, err
 	}

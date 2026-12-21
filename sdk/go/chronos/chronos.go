@@ -295,11 +295,13 @@ type Worker struct {
 	Handlers    map[string]Handler
 	Concurrency int           // parallel tasks; default 1
 	Heartbeat   time.Duration // default 10s; must be well under the server's lease TTL
+	Drain       time.Duration // how long a task in flight may keep running after Run's ctx is cancelled; default 20s
 	Log         *slog.Logger
 }
 
-// Run polls until ctx is cancelled. On cancel it stops polling; a task in flight gets its
-// handler's context cancelled, and if it cannot report in time its lease simply lapses.
+// Run polls until ctx is cancelled, then shuts down gracefully: it stops polling, lets tasks in
+// flight finish and report, and returns. A handler still running after Drain has its context
+// cancelled. Give the process at least Drain + 10s (the report) before killing it.
 func (w *Worker) Run(ctx context.Context) error {
 	if w.ID == "" || len(w.Queues) == 0 {
 		return errors.New("chronos: worker needs an ID and queues")
@@ -307,19 +309,36 @@ func (w *Worker) Run(ctx context.Context) error {
 	if w.Log == nil {
 		w.Log = slog.Default()
 	}
+	drain := w.Drain
+	if drain <= 0 {
+		drain = 20 * time.Second
+	}
+	// Cutting a poll off the moment ctx ends could drop a task the server just leased to it, which
+	// would then wait out its lease; a second is plenty for a claim already under way.
+	pollCtx, cancelPoll := outlive(ctx, time.Second)
+	defer cancelPoll()
+	workCtx, cancelWork := outlive(ctx, drain)
+	defer cancelWork()
 	n := max(w.Concurrency, 1)
 	var wg sync.WaitGroup
 	for range n {
-		wg.Go(func() { w.loop(ctx) })
+		wg.Go(func() { w.loop(ctx, pollCtx, workCtx) })
 	}
 	wg.Wait()
 	return nil
 }
 
-func (w *Worker) loop(ctx context.Context) {
+// outlive returns a context that is cancelled d after ctx is.
+func outlive(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d, cancel) })
+	return out, func() { stop(); cancel() }
+}
+
+func (w *Worker) loop(ctx, pollCtx, workCtx context.Context) {
 	for ctx.Err() == nil {
 		t := &Task{}
-		status, err := w.Client.do(ctx, "POST", "/v1/tasks/poll", nil,
+		status, err := w.Client.do(pollCtx, "POST", "/v1/tasks/poll", nil,
 			map[string]any{"worker_id": w.ID, "queues": w.Queues}, t)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -331,7 +350,7 @@ func (w *Worker) loop(ctx context.Context) {
 		if status == http.StatusNoContent {
 			continue
 		}
-		w.run(ctx, t)
+		w.run(workCtx, t)
 	}
 }
 
@@ -348,7 +367,9 @@ func (w *Worker) run(ctx context.Context, t *Task) {
 	if h := w.Handlers[t.Activity]; h == nil {
 		err = NonRetryable(fmt.Errorf("no handler for activity %q", t.Activity))
 	} else {
-		out, err = safeCall(hctx, h, t)
+		if out, err = safeCall(hctx, h, t); err == nil {
+			out, err = encodeOutput(out)
+		}
 	}
 
 	if hctx.Err() != nil && ctx.Err() == nil {
@@ -371,6 +392,12 @@ func (w *Worker) run(ctx context.Context, t *Task) {
 	defer rcancel()
 	for try := 1; ; try++ {
 		status, rerr := w.Client.do(rctx, "POST", "/v1/tasks/"+strconv.FormatInt(t.ID, 10)+"/complete", nil, report, nil)
+		if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+			if _, ok := report["output"]; ok { // running the step again would only produce it again
+				report = map[string]any{"fencing_token": t.FencingToken, "error": unsendable(rerr).Error(), "non_retryable": true}
+				continue
+			}
+		}
 		if rerr == nil || (status >= 400 && status < 500) || try == 3 || rctx.Err() != nil {
 			if rerr != nil {
 				log.Warn("report failed", "err", rerr)
@@ -405,6 +432,24 @@ func (w *Worker) heartbeat(ctx context.Context, lost context.CancelFunc, t *Task
 		}
 	}
 }
+
+// maxOutput is the most the server accepts in a report (32 MiB), less room for the fields around the output.
+const maxOutput = 32<<20 - 1024
+
+// encodeOutput fails for good on an output the server can't take: the handler has done its work, and
+// running it again would repeat its side effects and end the same way.
+func encodeOutput(out any) (any, error) {
+	b, err := json.Marshal(out)
+	if err == nil && len(b) > maxOutput {
+		err = fmt.Errorf("%d bytes, the limit is 32 MiB", len(b))
+	}
+	if err != nil {
+		return nil, NonRetryable(unsendable(err))
+	}
+	return json.RawMessage(b), nil
+}
+
+func unsendable(err error) error { return fmt.Errorf("output can't be sent: %w", err) }
 
 func safeCall(ctx context.Context, h Handler, t *Task) (out any, err error) {
 	defer func() {

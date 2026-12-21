@@ -18,7 +18,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 8 Python SDK and MCP server | Done | An MCP client starts a workflow, sees it waiting for a human, approves it and watches it complete ([test](cmd/chronos-mcp/main_test.go)); [mcp_demo.py](examples/pyagent/mcp_demo.py) does the same through the real `chronos-mcp` binary over stdio against a [Pydantic AI agent](examples/pyagent) whose model calls are saved in Chronos; [Python SDK](sdk/python) with tests against a real server |
 | 9 Observability and UI | Done | An operator finds a failed step, its error and its LLM cost from the console, then retries the run ([operator.test.tsx](ui/src/operator.test.tsx), [screenshots](docs/phase9)); one trace span per attempt and per saved LLM call, with the execution id as the trace id ([observe_test.go](internal/engine/observe_test.go)); Prometheus metrics, a provisioned Grafana dashboard with two SLOs, Jaeger |
 | 10 Chaos and benchmarks | Done | 100,000 runs (520,000 tasks) while workers and servers are killed, workers paused past their lease, and the network slowed, reset and cut: 0 lost runs, 0 duplicate charges, every failed order refunded ([results](docs/phase10/README.md), `go run ./cmd/chaos`); breaking point and profiles (`loadgen -sweep`); six bugs found and fixed, each with a test; nightly chaos job in CI |
-| 11–12 | Not started | |
+| 11 Kubernetes and security | Local part done; cloud part not started | On a 3-node kind cluster: a 50,000-run surge scales workers 1 → 20 → 1 under process kills and network faults, and the Postgres primary is killed twice mid-run, with every invariant at 0 ([results](docs/phase11/README.md), `deploy/kind/run.sh`); [Helm chart](deploy/helm/chronos); tenant API keys, isolation and quotas ([ADR 0007](docs/adr/0007-tenants-are-namespaces.md)). Still to do: GKE, Cloud SQL, Terraform, deploy workflow; the signed-release workflow is written but has never run |
+| 12 | Not started | |
 
 ## Results
 
@@ -30,6 +31,7 @@ Measured on one laptop (Apple M4, Postgres 17 in Docker Desktop), details in [do
 | Throughput, same 100,000 runs | 834 tasks/s without faults, 509 under chaos |
 | Dispatch latency at 500 tasks/s | p50 0.7 ms, p95 2.2 ms |
 | Work resumes after a server is killed | p95 0.6 s |
+| Work stops when the Postgres primary is killed (kind, 3 instances) | 22 s, 0 lost, 0 duplicate side effects |
 | Breaking point (one server) | ~850 tasks/s, Postgres CPU-bound |
 
 ## Run it
@@ -46,6 +48,17 @@ curl -X POST localhost:8080/v1/executions/<id>/signals -H 'Idempotency-Key: hook
 ```
 
 Optional `CHRONOS_API_KEY` makes every `/v1` call require `Authorization: Bearer <key>`.
+
+**Tenants.** Each tenant gets its own API key and sees only its own workflows, runs, queues and workers ([ADR 0007](docs/adr/0007-tenants-are-namespaces.md)):
+
+```bash
+export DATABASE_URL=...
+go run ./cmd/chronos-server key create acme        # prints the key once, with an id to revoke it by
+go run ./cmd/chronos-server quota acme 1000        # at most 1,000 open runs; more get 429
+go run ./cmd/chronos-server key revoke <key id>
+```
+
+`GET /healthz` says the process is alive; `GET /readyz` says it can reach Postgres.
 
 ## UI
 
@@ -122,19 +135,20 @@ DATABASE_URL='postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable'
 | `cmd/chronos-server` | One binary: API, coordinator, dispatcher, sweeper |
 | `cmd/loadgen` | Throughput and latency benchmark; `-sweep` finds the breaking point |
 | `cmd/chaos` | The phase 10 chaos run: two servers, worker processes, embedded Toxiproxy, a fake payment provider, faults on a schedule, then the invariants |
-| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
+| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `idempotency.go` (requests done once per key), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
 | `chaos` | Kill-a-worker and kill-an-agent scripts, and the SQL invariant checker every chaos run ends with |
 | `internal/api` | REST handlers |
 | `spec` | Workflow definition types, validation, backoff |
 | `db/migrations` | goose SQL migrations, applied on startup under an advisory lock |
 | `sdk/go/chronos` | Go client and worker SDK |
 | `sdk/python` | Python client and worker SDK |
+| `sdk/protocol` | The Worker protocol as scenarios: every worker SDK must pass them |
 | `cmd/chronos-mcp` | MCP server: start, inspect and signal executions from Claude Desktop or any MCP client |
 | `examples/pyagent` | Pydantic AI research agent as a workflow, plus the stdio MCP demo |
 | `ui` | Web console (React, TanStack Query, React Flow), embedded into `chronos-server` |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
-| `deploy` | Docker Compose: Postgres, plus Prometheus, Grafana and Jaeger under the `observability` profile |
+| `deploy` | Docker Compose: Postgres, plus Prometheus, Grafana and Jaeger under the `observability` profile; `helm/chronos`, the Helm chart; `kind`, the local cluster and its experiments |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
 ## Step types
@@ -164,7 +178,7 @@ note, err := chronos.Remember(ctx, task, fmt.Sprintf("llm-%d", i), func(ctx cont
 The result is saved with the server before the handler moves on. If the worker dies, the retried step gets its saved calls back and pays only for the one it was cut off in (ADR 0006). The execution's `usage` adds up every saved call's tokens and cost, including those of the attempt that died. Also:
 
 - **Rate limits:** return `chronos.RetryAfter(err, d)` on a 429 and the step is retried after `d` instead of its backoff.
-- **Per-provider limits:** `CHRONOS_PROVIDER_LIMITS=anthropic=4` on every server caps how many tasks of steps with that `provider` are leased at once, across all workers.
+- **Per-provider limits:** `CHRONOS_PROVIDER_LIMITS=anthropic=4` on every server caps how many tasks of steps with that `provider` are leased at once in each namespace, across all workers.
 - **Large outputs:** an output over 64 KiB is stored once and passed to later steps as `{"$blob": id}`; `task.Result` and `client.Resolve` fetch it.
 
 [examples/agent](examples/agent) is a research agent on Claude Opus 5.5 (or a fake LLM for tests): research, an approval that expires after 24 h, a re-check of the findings, then publish.

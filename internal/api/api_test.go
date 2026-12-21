@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,57 @@ func TestSignalAndTimeoutOverHTTP(t *testing.T) {
 	}
 	if err := c.Signal(ctx, "00000000-0000-0000-0000-000000000000", "open", nil, ""); !errors.As(err, &he) || he.Status != http.StatusNotFound {
 		t.Fatalf("unknown execution: %v, want 404", err)
+	}
+}
+
+// The server's half of the Worker protocol (the workers' half: sdk/protocol/scenarios.json): an error
+// field is a failure even when empty, and the largest output the SDKs send is accepted.
+func TestReportsOverHTTP(t *testing.T) {
+	ctx := context.Background()
+	log := slog.New(slog.DiscardHandler)
+	e := engine.New(testdb.New(t), log)
+	srv := httptest.NewServer(api.Handler(e, log, ""))
+	defer srv.Close()
+	if _, err := e.RegisterWorkflow(ctx, spec.Workflow{Name: "wf", Steps: []spec.Step{{ID: "a", Queue: "q", Retry: &spec.RetryPolicy{MaxAttempts: 1, InitialIntervalMS: 1, BackoffCoefficient: 1, MaxIntervalMS: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(id int64, body string) int {
+		t.Helper()
+		resp, err := http.Post(fmt.Sprintf("%s/v1/tasks/%d/complete", srv.URL, id), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	var lastTask int64
+	for field, want := range map[string]engine.Status{`"error": ""`: engine.StatusFailed, `"error": null`: engine.StatusCompleted} {
+		id, err := e.StartExecution(ctx, engine.StartRequest{Workflow: "wf"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := e.Poll(ctx, "w", []string{"q"}, time.Second)
+		if err != nil || task == nil {
+			t.Fatal(task, err)
+		}
+		lastTask = task.ID
+		if code := report(task.ID, fmt.Sprintf(`{"fencing_token": %d, "output": 1, %s}`, task.FencingToken, field)); code != http.StatusOK {
+			t.Fatalf("%s: %d", field, code)
+		}
+		x, err := e.GetExecution(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.Status != want {
+			t.Errorf("%s: run is %s, want %s", field, x.Status, want)
+		}
+		if want == engine.StatusFailed && !strings.Contains(x.Error, "unknown error") {
+			t.Errorf("run error %q doesn't say the error is unknown", x.Error)
+		}
+	}
+	// A stale token, so a report that is read in full gets 409 instead of 400.
+	largest := `"` + strings.Repeat("x", 32<<20-1024-2) + `"`
+	if code := report(lastTask, fmt.Sprintf(`{"fencing_token": %d, "output": %s}`, int64(1)<<62, largest)); code != http.StatusConflict {
+		t.Errorf("the largest output the SDKs send: %d, want it read (409)", code)
 	}
 }

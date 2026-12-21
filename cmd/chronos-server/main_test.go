@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"chronos/internal/engine"
 	"chronos/internal/testdb"
 )
 
@@ -44,5 +48,42 @@ func TestRunExitsWhenItsPortIsTaken(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run hung after its listener failed")
+	}
+}
+
+// The operator commands create a tenant whose key works, set its quota and revoke the key.
+func TestAdminCommands(t *testing.T) {
+	pool := testdb.New(t)
+	t.Setenv("DATABASE_URL", pool.Config().ConnString())
+	ctx := context.Background()
+	var out strings.Builder
+	if err := admin([]string{"key", "create", "acme"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	f := strings.Fields(out.String()) // id: <id> key: <key>
+	if len(f) != 4 {
+		t.Fatalf("output %q", out.String())
+	}
+	e := engine.New(pool, slog.New(slog.DiscardHandler))
+	if ns, err := e.Authenticate(ctx, f[3]); err != nil || ns != "acme" {
+		t.Fatalf("new key authenticates as %q, %v", ns, err)
+	}
+	if err := admin([]string{"quota", "acme", "5"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var quota int
+	if err := pool.QueryRow(ctx, `SELECT max_open_runs FROM tenant WHERE namespace = 'acme'`).Scan(&quota); err != nil || quota != 5 {
+		t.Fatalf("quota %d, %v", quota, err)
+	}
+	if err := admin([]string{"key", "revoke", f[1]}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.New(pool, nil).Authenticate(ctx, f[3]); !errors.Is(err, engine.ErrNotFound) {
+		t.Fatalf("revoked key: %v", err)
+	}
+	for _, bad := range [][]string{{"key"}, {"quota", "acme", "x"}, {"quota", "nobody", "1"}, {"key", "revoke", "nope"}, {"key", "create", "a/b"}, {"serve"}} {
+		if err := admin(bad, &out); err == nil {
+			t.Errorf("%v: want an error", bad)
+		}
 	}
 }

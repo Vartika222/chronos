@@ -1,0 +1,62 @@
+# Chaos Mesh schedules for the surge (deploy/kind/run.sh surge). Same faults as cmd/chaos on a laptop.
+# container-kill, not pod-kill: deleting a pod, even with no grace period, lets the process finish its short tasks first.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata: {name: kill-worker}
+spec:
+  schedule: "@every 15s"
+  type: PodChaos
+  concurrencyPolicy: Forbid
+  historyLimit: 1
+  podChaos:
+    action: container-kill
+    containerNames: [worker]
+    mode: one
+    selector: {namespaces: [chronos], labelSelectors: {app.kubernetes.io/instance: chronos-chaos}}
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata: {name: kill-server}
+spec:
+  schedule: "@every 2m"
+  type: PodChaos
+  concurrencyPolicy: Forbid
+  historyLimit: 1
+  podChaos:
+    action: container-kill
+    containerNames: [server]
+    mode: one
+    selector: {namespaces: [chronos], labelSelectors: {app.kubernetes.io/name: chronos-server}}
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata: {name: slow-network}
+spec:
+  schedule: "@every 90s"
+  type: NetworkChaos
+  concurrencyPolicy: Forbid
+  historyLimit: 1
+  networkChaos:
+    action: delay
+    mode: all
+    duration: 30s
+    selector: {namespaces: [chronos], labelSelectors: {app.kubernetes.io/instance: chronos-chaos}}
+    delay: {latency: 200ms, jitter: 50ms}
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Schedule
+metadata: {name: partition-server}
+spec:
+  schedule: "@every 4m"
+  type: NetworkChaos
+  concurrencyPolicy: Forbid
+  historyLimit: 1
+  networkChaos:
+    action: partition
+    mode: one
+    duration: 45s
+    direction: both
+    selector: {namespaces: [chronos], labelSelectors: {app.kubernetes.io/name: chronos-server}}
+    target:
+      mode: all
+      selector: {namespaces: [chronos], labelSelectors: {app.kubernetes.io/instance: chronos-chaos}}
