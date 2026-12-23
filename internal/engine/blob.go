@@ -19,13 +19,10 @@ const BlobThreshold = 64 << 10
 
 // putBlob stores data for execution x in the caller's transaction and returns the reference to
 // store in its place.
-func putBlob(ctx context.Context, tx pgx.Tx, x *execution, data json.RawMessage) (json.RawMessage, error) {
-	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO blob (execution_id, data, created_at) VALUES ($1, $2, coalesce($3::timestamptz, now())) RETURNING id`,
-		x.id, data, x.now).Scan(&id); err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]any{"$blob": id, "bytes": len(data)})
+func putBlob(tx *txn, x *execution, data json.RawMessage) json.RawMessage {
+	id := newID()
+	tx.Queue(`INSERT INTO blob (id, execution_id, data, created_at) VALUES ($1, $2, $3, coalesce($4::timestamptz, now()))`, id, x.id, data, x.now)
+	return fmt.Appendf(nil, `{"$blob": %q, "bytes": %d}`, id, len(data))
 }
 
 // GetBlob returns a stored output by the id in its {"$blob": id} reference.

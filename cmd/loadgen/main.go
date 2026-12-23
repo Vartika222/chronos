@@ -217,19 +217,23 @@ func measure(ctx context.Context, pool *pgxpool.Pool, cfg config, sample bool) (
 	if err != nil {
 		return r, err
 	}
+	r.tasks = r.completed * 5 // not counted from task: a server with a short CHRONOS_ARCHIVE_AFTER has moved some already
 	r.secs = lastDone.Sub(workersAt).Seconds()
 	// Dispatch latency: task became ready (available_at, set at scheduling statement time; it still
 	// includes the rest of that transaction and its commit) -> a worker claimed it (first attempt started).
 	err = pool.QueryRow(ctx, `
-		SELECT count(*), percentile_cont(ARRAY[0.5, 0.95, 0.99]) WITHIN GROUP (
+		SELECT percentile_cont(ARRAY[0.5, 0.95, 0.99]) WITHIN GROUP (
 			ORDER BY extract(epoch FROM a.started_at - t.available_at) * 1000)
 		FROM attempt a JOIN task t ON t.id = a.task_id JOIN workflow_execution x ON x.id = t.execution_id
-		WHERE x.def_name = $1 AND a.attempt_no = 1`, name).Scan(&r.tasks, &r.p)
+		WHERE x.def_name = $1 AND a.attempt_no = 1`, name).Scan(&r.p)
 	if err != nil {
 		return r, err
 	}
 	if r.tasks == 0 {
 		return r, fmt.Errorf("no tasks ran")
+	}
+	if r.p == nil {
+		r.p = make([]float64, 3) // every run was archived before we could look
 	}
 	r.tasksPerSec = float64(r.tasks) / r.secs
 	return r, nil

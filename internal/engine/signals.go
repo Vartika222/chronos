@@ -3,12 +3,9 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"chronos/spec"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // Signal delivers an external event (an approval, a webhook) to a running execution. The first
@@ -27,15 +24,13 @@ func (e *Engine) Signal(ctx context.Context, execID, name string, payload json.R
 		data = payload
 	}
 	request := fmt.Appendf(nil, "%s\x00%s", name, payload)
-	_, err := e.once(ctx, signalKey(execID, idempotencyKey), request, e.existingExecution(execID), func(tx pgx.Tx, x *execution) error {
+	_, err := e.once(ctx, signalKey(execID, idempotencyKey), request, e.existingExecution(execID), func(tx *txn, x *execution) error {
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO signal (execution_id, name, payload, created_at) VALUES ($1, $2, $3, coalesce($4::timestamptz, now())) RETURNING id`,
-			x.id, name, data, x.now).Scan(&id); err != nil {
+		if _, err := tx.readRow(ctx, []any{&id}, `INSERT INTO signal (execution_id, name, payload, created_at) VALUES ($1, $2, $3, coalesce($4::timestamptz, now())) RETURNING id`,
+			x.id, name, data, x.now); err != nil {
 			return err
 		}
-		if err := appendEvent(ctx, tx, x, "SIGNAL_RECEIVED", map[string]any{"name": name, "signal_id": id}); err != nil {
-			return err
-		}
+		x.event("SIGNAL_RECEIVED", map[string]any{"name": name, "signal_id": id})
 		for i := range x.wf.Steps {
 			s := &x.wf.Steps[i]
 			if s.Kind() != spec.SignalWait || s.Signal != name {
@@ -56,28 +51,25 @@ func (e *Engine) Signal(ctx context.Context, execID, name string, payload json.R
 
 // deliverSignal gives the oldest buffered signal named s.Signal to step s if s is WAITING, completing
 // it with the signal's payload as output. Reports whether it did. Lock order: execution, then signal.
-func (e *Engine) deliverSignal(ctx context.Context, tx pgx.Tx, x *execution, s *spec.Step) (bool, error) {
+func (e *Engine) deliverSignal(ctx context.Context, tx *txn, x *execution, s *spec.Step) (bool, error) {
 	var stepExecID, sigID int64
 	var payload json.RawMessage
-	err := tx.QueryRow(ctx, `
+	found, err := tx.readRow(ctx, []any{&stepExecID, &sigID, &payload}, `
 		SELECT st.id, sg.id, sg.payload
 		FROM step_execution st, LATERAL (
 			SELECT id, payload FROM signal
 			WHERE execution_id = st.execution_id AND name = $3 AND consumed_by IS NULL
 			ORDER BY id LIMIT 1 FOR UPDATE) sg
 		WHERE st.execution_id = $1 AND st.step_id = $2 AND st.status = 'WAITING'`,
-		x.id, s.ID, s.Signal).Scan(&stepExecID, &sigID, &payload)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil // not waiting, or nothing buffered
-	} else if err != nil {
-		return false, err
+		x.id, s.ID, s.Signal)
+	if err != nil || !found {
+		return false, err // not found: not waiting, or nothing buffered
 	}
-	if _, err := tx.Exec(ctx, `UPDATE signal SET consumed_by = $2 WHERE id = $1`, sigID, stepExecID); err != nil {
-		return false, err
-	}
+	tx.Queue(`UPDATE signal SET consumed_by = $2 WHERE id = $1`, sigID, stepExecID)
 	var out any
 	if payload != nil {
 		out = payload
 	}
-	return true, completeWaitingStep(ctx, tx, x, stepExecID, s.ID, out, "signal")
+	completeWaitingStep(tx, x, stepExecID, s.ID, out, "signal")
+	return true, nil
 }

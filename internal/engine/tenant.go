@@ -177,19 +177,11 @@ func (e *Engine) Authenticate(ctx context.Context, key string) (string, error) {
 	return ns, nil
 }
 
-// checkQuota fails with ErrQuota if ns can't open another run. It locks the tenant row until commit,
-// so concurrent starts can't both take the last slot; tenants without a quota take no lock.
-func checkQuota(ctx context.Context, tx pgx.Tx, ns string) error {
-	var limit int
-	err := tx.QueryRow(ctx, `SELECT max_open_runs FROM tenant WHERE namespace = $1 AND max_open_runs IS NOT NULL FOR UPDATE`, ns).Scan(&limit)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	} else if err != nil {
-		return err
-	}
+// checkQuota fails with ErrQuota if ns, whose tenant row the caller has locked, can't open another run.
+func checkQuota(ctx context.Context, tx *txn, ns string, limit int) error {
 	var open int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM workflow_execution
-		WHERE namespace = $1 AND status IN ('RUNNING', 'COMPENSATING') LIMIT $2) o`, ns, limit).Scan(&open); err != nil {
+	if _, err := tx.readRow(ctx, []any{&open}, `SELECT count(*) FROM (SELECT 1 FROM workflow_execution
+		WHERE namespace = $1 AND status IN ('RUNNING', 'COMPENSATING') LIMIT $2) o`, ns, limit); err != nil {
 		return err
 	}
 	if open >= limit {

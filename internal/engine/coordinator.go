@@ -72,9 +72,10 @@ func (e *Engine) StartExecution(ctx context.Context, r StartRequest) (string, er
 		key = retryKey(r.retryOf)
 	}
 	var created string
-	id, err := e.once(ctx, key, req, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(tx pgx.Tx, x *execution) error {
+	id, err := e.once(ctx, key, req, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(_ *txn, x *execution) error {
 		created = x.id
-		return appendEvent(ctx, tx, x, "WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version})
+		x.event("WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version})
+		return nil
 	})
 	if err == nil && id == created { // not a repeat
 		e.metrics.started.WithLabelValues(r.Workflow).Inc()
@@ -111,60 +112,38 @@ func (e *Engine) Retry(ctx context.Context, id string) (string, error) {
 // workflow once every step has. Starting a step depends on its type: an activity becomes a READY
 // task, a timer becomes a STEP timer row, and a signal-wait step waits, taking a buffered signal
 // at once if one is there (which completes it, so advance goes round again for its dependents).
-func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
+func (e *Engine) advance(ctx context.Context, tx *txn, x *execution) error {
 	for {
-		rows, err := tx.Query(ctx, `SELECT step_id, status FROM step_execution WHERE execution_id = $1`, x.id)
-		if err != nil {
-			return err
-		}
-		status := map[string]string{}
-		var stepID, st string
-		if _, err := pgx.ForEachRow(rows, []any{&stepID, &st}, func() error { status[stepID] = st; return nil }); err != nil {
-			return err
-		}
-
 		done := 0
 		var signalWaits []*spec.Step
-		b := &pgx.Batch{} // all scheduling writes go in one round trip
 		for i := range x.wf.Steps {
 			s := &x.wf.Steps[i]
-			if status[s.ID] == "COMPLETED" {
+			if x.steps[s.ID] == "COMPLETED" {
 				done++
 				continue
 			}
-			if status[s.ID] != "PENDING" {
+			if x.steps[s.ID] != "PENDING" {
 				continue
 			}
 			ready := true
 			for _, d := range s.DependsOn {
-				ready = ready && status[d] == "COMPLETED"
+				ready = ready && x.steps[d] == "COMPLETED"
 			}
 			if !ready {
 				continue
 			}
 			switch s.Kind() {
 			case spec.Activity:
-				scheduleActivity(b, x, s)
+				scheduleActivity(tx, x, s)
 			case spec.Timer:
-				waitStep(b, x, s)
-				b.Queue(`
-					INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
-					SELECT $1, id, 'STEP', coalesce($3::timestamptz, now()) + make_interval(secs => $4::float8)
-					FROM step_execution WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID, x.now, float64(s.DurationMS)/1000)
+				waitStep(tx, x, s)
+				queueStepTimer(tx, x, s, "STEP", s.DurationMS)
 			case spec.SignalWait:
-				waitStep(b, x, s)
+				waitStep(tx, x, s)
 				if s.TimeoutMS > 0 { // an approval that expires: the step fails if no signal arrives in time
-					b.Queue(`
-						INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
-						SELECT $1, id, 'SIGNAL_TIMEOUT', coalesce($3::timestamptz, now()) + $4 * interval '1 millisecond'
-						FROM step_execution WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID, x.now, s.TimeoutMS)
+					queueStepTimer(tx, x, s, "SIGNAL_TIMEOUT", s.TimeoutMS)
 				}
 				signalWaits = append(signalWaits, s)
-			}
-		}
-		if b.Len() > 0 {
-			if err := tx.SendBatch(ctx, b).Close(); err != nil {
-				return err
 			}
 		}
 		progressed := false
@@ -178,20 +157,25 @@ func (e *Engine) advance(ctx context.Context, tx pgx.Tx, x *execution) error {
 		if progressed {
 			continue // a buffered signal completed a step; its dependents may be ready now
 		}
-		if done < len(x.wf.Steps) {
-			return nil
+		if done == len(x.wf.Steps) {
+			complete(tx, x)
 		}
-		break
+		return nil
 	}
-	return complete(ctx, tx, x)
+}
+
+func queueStepTimer(tx *txn, x *execution, s *spec.Step, kind string, ms int64) {
+	tx.Queue(`
+		INSERT INTO timer (execution_id, step_execution_id, kind, fire_at)
+		SELECT $1, id, $3, coalesce($4::timestamptz, now()) + $5 * interval '1 millisecond'
+		FROM step_execution WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID, kind, x.now, ms)
 }
 
 // completeWaitingStep completes a timer or signal-wait step with output, cancelling its expiry timer if any.
-func completeWaitingStep(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, stepID string, output any, by string) error {
-	b := &pgx.Batch{}
-	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE step_execution_id = $1 AND status = 'PENDING'`, stepExecID)
-	completeWaiting(b, x, stepExecID, stepID, output, by)
-	return tx.SendBatch(ctx, b).Close()
+func completeWaitingStep(tx *txn, x *execution, stepExecID int64, stepID string, output any, by string) {
+	// execution_id is what the index is on
+	tx.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND step_execution_id = $2 AND status = 'PENDING'`, x.id, stepExecID)
+	completeWaiting(tx, x, stepExecID, stepID, output, by)
 }
 
 // CompleteTask records a successful attempt; an output over BlobThreshold is stored as a blob and
@@ -204,20 +188,12 @@ func (e *Engine) CompleteTask(ctx context.Context, taskID, token int64, output j
 		}
 		out = output
 	}
-	return e.transition(ctx, e.leasedTask(taskID, token), func(tx pgx.Tx, x *execution, t *taskRow) error {
+	return e.transition(ctx, e.leasedTask(taskID, token), func(tx *txn, x *execution, t *taskRow) error {
 		out := out
 		if len(output) > BlobThreshold {
-			ref, err := putBlob(ctx, tx, x, output)
-			if err != nil {
-				return err
-			}
-			out = ref
+			out = putBlob(tx, x, output)
 		}
-		b := &pgx.Batch{}
-		completeAttempt(b, x, t, out)
-		if err := tx.SendBatch(ctx, b).Close(); err != nil {
-			return err
-		}
+		completeAttempt(tx, x, t, out)
 		if t.compensates != "" {
 			return compensateNext(ctx, tx, x)
 		}
@@ -235,39 +211,33 @@ func (e *Engine) FailTask(ctx context.Context, taskID, token int64, msg string, 
 	if retryAfter < 0 || retryAfter > MaxRetryAfter {
 		return fmt.Errorf("%w: retry_after must be between 0 and %v", ErrInvalid, MaxRetryAfter)
 	}
-	return e.transition(ctx, e.leasedTask(taskID, token), func(tx pgx.Tx, x *execution, t *taskRow) error {
-		return e.failAttempt(ctx, tx, x, t, "FAILED", msg, nonRetryable, retryAfter)
+	return e.transition(ctx, e.leasedTask(taskID, token), func(tx *txn, x *execution, t *taskRow) error {
+		return failAttempt(ctx, tx, x, t, "FAILED", msg, nonRetryable, retryAfter)
 	})
 }
 
 // Cancel stops a running execution. Leased tasks lose their lease; workers' late reports are rejected.
 func (e *Engine) Cancel(ctx context.Context, execID string) error {
-	return e.transition(ctx, e.existingExecution(execID), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	return e.transition(ctx, e.existingExecution(execID), func(tx *txn, x *execution, _ *taskRow) error {
 		return end(ctx, tx, x, StatusCancelled, "cancelled")
 	})
 }
 
 // failAttempt ends the current attempt (FAILED, LEASE_EXPIRED or TIMED_OUT) and either requeues
 // the task after a backoff (retryAfter, if positive) or fails the step and the workflow.
-func (e *Engine) failAttempt(ctx context.Context, tx pgx.Tx, x *execution, t *taskRow, result, msg string, nonRetryable bool, retryAfter time.Duration) error {
+func failAttempt(ctx context.Context, tx *txn, x *execution, t *taskRow, result, msg string, nonRetryable bool, retryAfter time.Duration) error {
 	policy := t.step.RetryPolicy()
-	b := &pgx.Batch{}
 	if !nonRetryable && t.attempts < policy.MaxAttempts {
 		delay := policy.Backoff(t.attempts)
 		if retryAfter > 0 {
 			delay = retryAfter
 		}
-		requeue(b, x, t, result, msg, delay)
-		return tx.SendBatch(ctx, b).Close()
+		requeue(tx, x, t, result, msg, delay)
+		return nil
 	}
-	giveUp(b, x, t, result, msg)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
+	giveUp(tx, x, t, result, msg)
 	if t.compensates != "" { // a compensation gave up: run the rest, then flag the execution
-		if err := compensationGaveUp(ctx, tx, x); err != nil {
-			return err
-		}
+		compensationGaveUp(tx, x)
 		return compensateNext(ctx, tx, x)
 	}
 	return end(ctx, tx, x, StatusFailed, fmt.Sprintf("step %s failed after %d attempt(s): %s", t.stepID, t.attempts, msg))

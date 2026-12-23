@@ -5,8 +5,6 @@ import (
 	"fmt"
 
 	"chronos/spec"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // The Execution lifecycle: the only code that changes an execution's status. Every move writes the
@@ -39,26 +37,21 @@ func mayChange(x *execution, t *taskRow) error {
 }
 
 // complete ends a RUNNING execution whose steps have all completed; their outputs are its output.
-func complete(ctx context.Context, tx pgx.Tx, x *execution) error {
-	b := &pgx.Batch{}
-	b.Queue(`
+func complete(tx *txn, x *execution) {
+	tx.Queue(`
 		UPDATE workflow_execution SET status = $2,
 			output = (SELECT jsonb_object_agg(step_id, output) FROM step_execution WHERE execution_id = $1)
 		WHERE id = $1`, x.id, StatusCompleted)
-	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id) // the deadline timer, if any
-	b.Queue(appendEventSQL, x.id, "WORKFLOW_"+StatusCompleted, nil, x.now)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
+	tx.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id) // the deadline timer, if any
+	x.event("WORKFLOW_"+string(StatusCompleted), nil)
 	x.status = StatusCompleted
-	return nil
 }
 
 // end ends a RUNNING execution as FAILED, TIMED_OUT or CANCELLED and revokes all its outstanding
 // work: open attempts, live tasks, waiting steps and pending timers. A FAILED or TIMED_OUT execution
 // with a started step to undo becomes COMPENSATING instead, with end_status = status, and its first
 // compensation is scheduled. Cancel never compensates (ADR 0005).
-func end(ctx context.Context, tx pgx.Tx, x *execution, status Status, reason string) error {
+func end(ctx context.Context, tx *txn, x *execution, status Status, reason string) error {
 	var undo *spec.Step
 	if status != StatusCancelled {
 		var err error
@@ -71,31 +64,30 @@ func end(ctx context.Context, tx pgx.Tx, x *execution, status Status, reason str
 	if undo != nil {
 		next, endStatus, evt["then"] = StatusCompensating, status, status
 	}
-	b := &pgx.Batch{}
-	b.Queue(`UPDATE workflow_execution SET status = $2, end_status = $3, error = $4 WHERE id = $1`, x.id, next, endStatus, reason)
-	cancelSteps(b, x)
-	b.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id)
-	b.Queue(appendEventSQL, x.id, "WORKFLOW_"+next, evt, x.now)
+	tx.Queue(`UPDATE workflow_execution SET status = $2, end_status = $3, error = $4 WHERE id = $1`, x.id, next, endStatus, reason)
+	cancelSteps(tx, x)
+	tx.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id)
+	x.event("WORKFLOW_"+string(next), evt)
 	if undo != nil {
-		scheduleCompensation(b, x, undo)
+		scheduleCompensation(tx, x, undo)
 	}
 	x.status = next // so the transition knows not to advance
-	return tx.SendBatch(ctx, b).Close()
+	return nil
 }
 
 // compensated ends a COMPENSATING execution, once no compensation is left, with its end_status.
-func compensated(ctx context.Context, tx pgx.Tx, x *execution) error {
+func compensated(ctx context.Context, tx *txn, x *execution) error {
 	var reason string
-	if err := tx.QueryRow(ctx, `UPDATE workflow_execution SET status = end_status WHERE id = $1 RETURNING status, coalesce(error, '')`, x.id).
-		Scan(&x.status, &reason); err != nil {
+	if _, err := tx.readRow(ctx, []any{&x.status, &reason},
+		`UPDATE workflow_execution SET status = end_status WHERE id = $1 RETURNING status, coalesce(error, '')`, x.id); err != nil {
 		return err
 	}
-	return appendEvent(ctx, tx, x, "WORKFLOW_"+string(x.status), map[string]any{"reason": reason})
+	x.event("WORKFLOW_"+string(x.status), map[string]any{"reason": reason})
+	return nil
 }
 
 // compensationGaveUp records that a compensation gave up: the rest still run, and then the
 // execution ends COMPENSATION_FAILED.
-func compensationGaveUp(ctx context.Context, tx pgx.Tx, x *execution) error {
-	_, err := tx.Exec(ctx, `UPDATE workflow_execution SET end_status = $2 WHERE id = $1`, x.id, StatusCompensationFailed)
-	return err
+func compensationGaveUp(tx *txn, x *execution) {
+	tx.Queue(`UPDATE workflow_execution SET end_status = $2 WHERE id = $1`, x.id, StatusCompensationFailed)
 }

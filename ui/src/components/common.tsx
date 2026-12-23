@@ -48,7 +48,8 @@ export const Json = ({ value }: { value: unknown }) => (
   <pre className="json">{value === null || value === undefined ? 'null' : JSON.stringify(value, null, 2)}</pre>
 )
 
-export const shortId = (id: string) => id.slice(0, 8)
+/** An id's last 8 characters: ids begin with the time, so runs started together share their first ones. */
+export const shortId = (id: string) => id.slice(-8)
 
 /** US dollars: cents above a cent, four places below (LLM calls are often fractions of a cent). */
 export const usd = (n: number) => (n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`)

@@ -79,23 +79,19 @@ func (e *Engine) fireTimerBatch(ctx context.Context) (int, int, error) {
 // fireTimer fires one due timer, counting it in n, unless another server got there first.
 func (e *Engine) fireTimer(ctx context.Context, d dueTimer, n *atomic.Int64) error {
 	fired := false
-	err := e.transition(ctx, e.existingExecution(d.execID), func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	err := e.transition(ctx, e.existingExecution(d.execID), func(tx *txn, x *execution, _ *taskRow) error {
 		var kind string
 		var stepExecID *int64
 		var stepID *string
-		err := tx.QueryRow(ctx, `
+		found, err := tx.readRow(ctx, []any{&kind, &stepExecID, &stepID}, `
 			SELECT t.kind, t.step_execution_id, s.step_id
 			FROM timer t LEFT JOIN step_execution s ON s.id = t.step_execution_id
 			WHERE t.id = $1 AND t.status = 'PENDING' AND t.fire_at <= coalesce($2::timestamptz, now())
-			FOR UPDATE OF t`, d.id, x.now).Scan(&kind, &stepExecID, &stepID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // another server fired it, or it was cancelled
-		} else if err != nil {
-			return err
+			FOR UPDATE OF t`, d.id, x.now)
+		if err != nil || !found {
+			return err // not found: another server fired it, or it was cancelled
 		}
-		if _, err := tx.Exec(ctx, `UPDATE timer SET status = 'FIRED' WHERE id = $1`, d.id); err != nil {
-			return err
-		}
+		tx.Queue(`UPDATE timer SET status = 'FIRED' WHERE id = $1`, d.id)
 		fired = true
 		switch kind {
 		case "DEADLINE":
@@ -103,10 +99,9 @@ func (e *Engine) fireTimer(ctx context.Context, d dueTimer, n *atomic.Int64) err
 		case "SIGNAL_TIMEOUT":
 			return expireSignalWait(ctx, tx, x, *stepExecID, x.wf.Step(*stepID))
 		}
-		if err := appendEvent(ctx, tx, x, "TIMER_FIRED", map[string]any{"step_id": *stepID}); err != nil {
-			return err
-		}
-		return completeWaitingStep(ctx, tx, x, *stepExecID, *stepID, nil, "timer")
+		x.event("TIMER_FIRED", map[string]any{"step_id": *stepID})
+		completeWaitingStep(tx, x, *stepExecID, *stepID, nil, "timer")
+		return nil
 	})
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 		return nil // the execution ended after we listed this timer; ending it cancelled the timer
@@ -122,13 +117,9 @@ func (e *Engine) fireTimer(ctx context.Context, d dueTimer, n *atomic.Int64) err
 
 // expireSignalWait fails a signal-wait step whose timeout passed before its signal arrived (a
 // delivered signal cancels the timer), and with it the execution, which compensates as usual.
-func expireSignalWait(ctx context.Context, tx pgx.Tx, x *execution, stepExecID int64, s *spec.Step) error {
+func expireSignalWait(ctx context.Context, tx *txn, x *execution, stepExecID int64, s *spec.Step) error {
 	msg := fmt.Sprintf("step %s: no %q signal within %d ms", s.ID, s.Signal, s.TimeoutMS)
-	b := &pgx.Batch{}
-	failWaiting(b, x, stepExecID, s, msg)
-	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
-	}
+	failWaiting(tx, x, stepExecID, s, msg)
 	return end(ctx, tx, x, StatusFailed, msg)
 }
 

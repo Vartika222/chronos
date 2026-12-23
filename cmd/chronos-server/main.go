@@ -118,6 +118,9 @@ func run(log *slog.Logger) error {
 	if e.ProviderLimits, err = providerLimits(os.Getenv("CHRONOS_PROVIDER_LIMITS")); err != nil {
 		return err
 	}
+	if e.ArchiveAfter, err = archiveAfter(os.Getenv("CHRONOS_ARCHIVE_AFTER")); err != nil {
+		return err
+	}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
 		tp, err := tracing(ctx)
 		if err != nil {
@@ -157,6 +160,18 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// archiveAfter reads CHRONOS_ARCHIVE_AFTER: a duration like 24h, or 0 to never archive. Unset means an hour.
+func archiveAfter(s string) (time.Duration, error) {
+	if s == "" {
+		return time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("CHRONOS_ARCHIVE_AFTER: want a duration like 24h, or 0 for never, not %q", s)
+	}
+	return d, nil
 }
 
 // tracing exports spans over OTLP/HTTP to OTEL_EXPORTER_OTLP_ENDPOINT (the exporter reads the

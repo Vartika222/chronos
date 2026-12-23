@@ -58,6 +58,8 @@ go run ./cmd/chronos-server quota acme 1000        # at most 1,000 open runs; mo
 go run ./cmd/chronos-server key revoke <key id>
 ```
 
+**Old runs.** An hour after a run ends, its steps, attempts and history move into one archive row, which keeps the busy tables small. It costs some throughput while it runs. The API and console show it as before. `CHRONOS_ARCHIVE_AFTER=24h` changes the wait, `0` turns it off ([ADR 0009](docs/adr/0009-archive-ended-runs-by-moving-them.md)).
+
 `GET /healthz` says the process is alive; `GET /readyz` says it can reach Postgres.
 
 ## UI
@@ -135,7 +137,7 @@ DATABASE_URL='postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable'
 | `cmd/chronos-server` | One binary: API, coordinator, dispatcher, sweeper |
 | `cmd/loadgen` | Throughput and latency benchmark; `-sweep` finds the breaking point |
 | `cmd/chaos` | The phase 10 chaos run: two servers, worker processes, embedded Toxiproxy, a fake payment provider, faults on a schedule, then the invariants |
-| `internal/engine` | `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `idempotency.go` (requests done once per key), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
+| `internal/engine` | `txn.go` (a transition's statements, sent together), `archive.go` (moves ended runs out of the busy tables), `transition.go` (the one way to change an execution: lock, change, advance, commit, wake), `idempotency.go` (requests done once per key), `coordinator.go` (start, complete, fail, cancel, retry, DAG advance), `dispatcher.go` (claim, long-poll, heartbeat), `sweeper.go`, `wake.go` (poller wake-ups), `observe.go` (metrics and trace spans) |
 | `chaos` | Kill-a-worker and kill-an-agent scripts, and the SQL invariant checker every chaos run ends with |
 | `internal/api` | REST handlers |
 | `spec` | Workflow definition types, validation, backoff |

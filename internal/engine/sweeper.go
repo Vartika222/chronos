@@ -29,16 +29,16 @@ func (e *Engine) SweepOnce(ctx context.Context) (int, error) {
 	n := 0
 	for _, id := range ids {
 		reclaimed := false
-		err := e.transition(ctx, e.anyTask(id), func(tx pgx.Tx, x *execution, t *taskRow) error {
+		err := e.transition(ctx, e.anyTask(id), func(tx *txn, x *execution, t *taskRow) error {
 			switch {
 			case t.status != "LEASED":
 				return nil // a report or another sweeper got here first
 			case t.timedOut:
 				reclaimed = true
-				return e.failAttempt(ctx, tx, x, t, "TIMED_OUT", fmt.Sprintf("step timed out after %d ms", t.step.TimeoutMS), false, 0)
+				return failAttempt(ctx, tx, x, t, "TIMED_OUT", fmt.Sprintf("step timed out after %d ms", t.step.TimeoutMS), false, 0)
 			case t.expired:
 				reclaimed = true
-				return e.failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false, 0)
+				return failAttempt(ctx, tx, x, t, "LEASE_EXPIRED", "lease expired", false, 0)
 			}
 			return nil // a heartbeat got here first
 		})

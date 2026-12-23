@@ -143,7 +143,7 @@ func run(cfg config) error {
 
 	for i := range 2 {
 		p := &proc{name: fmt.Sprintf("s%d", i+1), bin: bin, log: filepath.Join(dir, fmt.Sprintf("s%d.log", i+1)),
-			env: []string{fmt.Sprintf("ADDR=:%d", serverPort+i)}}
+			env: []string{fmt.Sprintf("ADDR=:%d", serverPort+i), "CHRONOS_ARCHIVE_AFTER=0"}} // invariants.sql reads the busy tables
 		x.servers = append(x.servers, p)
 		if err := x.startServer(ctx, i); err != nil {
 			return err

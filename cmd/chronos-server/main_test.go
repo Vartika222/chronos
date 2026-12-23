@@ -87,3 +87,16 @@ func TestAdminCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveAfter(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": time.Hour, "0": 0, "24h": 24 * time.Hour} {
+		if got, err := archiveAfter(in); err != nil || got != want {
+			t.Errorf("%q: %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"24", "-1h", "never"} {
+		if _, err := archiveAfter(in); err == nil {
+			t.Errorf("%q was accepted", in)
+		}
+	}
+}

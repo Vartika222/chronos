@@ -88,6 +88,9 @@ func (e *Engine) GetExecution(ctx context.Context, id string) (*Execution, error
 	if x.Steps, err = pgx.CollectRows(rows, pgx.RowToStructByPos[StepState]); err != nil {
 		return nil, err
 	}
+	if x.Steps, err = fromArchive(ctx, e, id, "steps", x.Steps); err != nil {
+		return nil, err
+	}
 	err = e.pool.QueryRow(ctx, `
 		SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cost_usd), 0)::float8, count(*)
 		FROM step_memo WHERE execution_id = $1`, id).Scan(&x.Usage.InputTokens, &x.Usage.OutputTokens, &x.Usage.CostUSD, &x.Usage.Calls)
@@ -112,7 +115,11 @@ func (e *Engine) History(ctx context.Context, id string) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
+	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
+	if err != nil {
+		return nil, err
+	}
+	return fromArchive(ctx, e, id, "history", events)
 }
 
 func (e *Engine) Workers(ctx context.Context) ([]Worker, error) {
@@ -181,7 +188,11 @@ func (e *Engine) Attempts(ctx context.Context, id string) ([]Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Attempt])
+	attempts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Attempt])
+	if err != nil {
+		return nil, err
+	}
+	return fromArchive(ctx, e, id, "attempts", attempts)
 }
 
 // CountExecutions returns how many executions are in each status, counting only those created at or after since

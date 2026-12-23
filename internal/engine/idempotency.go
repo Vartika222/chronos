@@ -43,21 +43,21 @@ func retryKey(run string) requestKey { return requestKey{name: "chronos:retry:" 
 
 // once runs a Transition unless key's record exists, and returns the id of the run it changed, or that
 // the first request with this key changed. request is what must match on a repeat: ErrConflict if not.
-func (e *Engine) once(ctx context.Context, key requestKey, request []byte, lock lockFn, change func(pgx.Tx, *execution) error) (string, error) {
+func (e *Engine) once(ctx context.Context, key requestKey, request []byte, lock lockFn, change func(*txn, *execution) error) (string, error) {
 	h := sha256.Sum256(request)
 	hash := hex.EncodeToString(h[:])
 	if id, found, err := e.answered(ctx, key, hash); found || err != nil {
 		return id, err
 	}
 	var id string
-	err := e.transition(ctx, lock, func(tx pgx.Tx, x *execution, _ *taskRow) error {
+	err := e.transition(ctx, lock, func(tx *txn, x *execution, _ *taskRow) error {
 		id = x.id
 		if err := change(tx, x); err != nil || key.name == "" {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
+		tx.Queue(`INSERT INTO idempotency_record (key, request_hash, response) VALUES ($1, $2, $3)`,
 			key.name, hash, map[string]string{"id": id})
-		return err
+		return nil
 	})
 	if err == nil {
 		return id, nil

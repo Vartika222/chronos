@@ -65,7 +65,7 @@ test('an operator finds a failed step, its error and its LLM cost, then retries 
   fireEvent.click(await screen.findByRole('link', { name: 'Failed' }))
   const row = (await screen.findByText(ERROR)).closest('tr')!
   expect(within(row).getByText('$0.0015')).toBeTruthy()
-  fireEvent.click(within(row).getByRole('link', { name: ID.slice(0, 8) }))
+  fireEvent.click(within(row).getByRole('link', { name: ID.slice(-8) }))
 
   // The run: its error names the failed step, and the cost table splits the spend by step and model.
   expect(await screen.findByText(ERROR, { selector: 'p' })).toBeTruthy()

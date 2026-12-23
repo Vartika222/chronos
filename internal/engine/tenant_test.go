@@ -57,8 +57,8 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 
 	// Starts with the methods that belong to no tenant.
 	tested := map[string]bool{
-		"RegisterWorkflow": true,                                            // creates in the caller's own namespace: TestTenantsMayShareNames
-		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, // TestBackgroundWorkCoversEveryTenant
+		"RegisterWorkflow": true,                                                                 // creates in the caller's own namespace: TestTenantsMayShareNames
+		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, "ArchiveOnce": true, // TestBackgroundWorkCoversEveryTenant
 		"Ping": true, "Authenticate": true,
 		"CreateKey": true, "RevokeKey": true, "SetQuota": true, // the operator's shell only
 	}
