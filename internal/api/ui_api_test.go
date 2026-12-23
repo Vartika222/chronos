@@ -66,7 +66,7 @@ func TestListExecutionsAndAttempts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != want {
 			b, _ := io.ReadAll(resp.Body)
 			t.Fatalf("GET %s: %d %s, want %d", path, resp.StatusCode, b, want)
@@ -157,7 +157,7 @@ func TestRetryAndMetricsEndpoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var body struct{ ID string }
 		_ = json.NewDecoder(resp.Body).Decode(&body)
 		return resp.StatusCode, body.ID
@@ -177,7 +177,7 @@ func TestRetryAndMetricsEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `chronos_executions_started_total{workflow="r"} 2`) {
 		t.Fatalf("metrics: %d\n%s", resp.StatusCode, b)
 	}

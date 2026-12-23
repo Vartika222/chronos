@@ -139,9 +139,10 @@ func main() {
 
 	case *worker != "":
 		var llm LLM = fakeLLM{url: *llmFlag}
-		if *llmFlag == "claude" {
+		switch *llmFlag {
+		case "claude":
 			llm = claudeLLM{c: anthropic.NewClient()}
-		} else if *llmFlag == "" {
+		case "":
 			check(errors.New(`-worker needs -llm (a fake LLM URL or "claude")`))
 		}
 		w := &chronos.Worker{Client: c, ID: *worker, Queues: []string{queue}, Handlers: handlers(llm), Concurrency: 4,

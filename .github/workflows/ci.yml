@@ -94,4 +94,6 @@ jobs:
         run: |
           uv run agent.py register
           uv run agent.py worker --fake --id ci &
+          # A uv process left running blocks setup-uv's cache clean-up for 5 minutes, then fails the job.
+          trap 'kill $! || true; wait' EXIT
           uv run mcp_demo.py /tmp/chronos-mcp

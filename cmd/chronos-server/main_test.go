@@ -36,7 +36,7 @@ func TestRunExitsWhenItsPortIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	t.Setenv("DATABASE_URL", pool.Config().ConnString())
 	t.Setenv("ADDR", l.Addr().String())
 	done := make(chan error, 1)

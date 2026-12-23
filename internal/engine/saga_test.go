@@ -213,7 +213,7 @@ func TestSagaNeverDoubleChargesUnderDuplicateDelivery(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return resp.StatusCode, nil
 	}
 	var diedOnce atomic.Bool
