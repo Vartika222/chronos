@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { deck, headline, lede } from './pages/FrontPage'
+import { headline, lede } from './pages/FrontPage'
 import { listHref, parse } from './route'
 
 test('the headline leads with failures, then activity, then the quiet cases', () => {
@@ -29,8 +29,4 @@ test('the lede counts runs that could not be undone', () => {
   expect(lede({ COMPLETED: 5, FAILED: 1, COMPENSATION_FAILED: 2 }, 0, 1)).toBe(
     'In the last 24 hours Chronos started 8 executions: 5 completed, 1 failed, 2 could not be fully undone and 0 were cancelled. 0 are running now, on 1 live worker.',
   )
-})
-
-test('the deck line summarises the day', () => {
-  expect(deck({ COMPLETED: 9, FAILED: 1 }, 1)).toBe('9 completed and 1 failed since this time yesterday, with 1 worker on duty.')
 })

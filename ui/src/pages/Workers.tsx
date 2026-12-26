@@ -44,7 +44,7 @@ export function Workers() {
                   <ul className="tags">{w.queues.map((q) => <li key={q}>{q}</li>)}</ul>
                 </td>
                 <td>
-                  {ago(w.last_heartbeat, now)} <span className="muted mono">{clock(w.last_heartbeat)}</span>
+                  {ago(w.last_heartbeat, now)} <span className="muted nums">{clock(w.last_heartbeat)}</span>
                 </td>
                 <td>
                   {silent(w.last_heartbeat) ? <StatusMark status="SILENT" /> : <StatusMark status={w.status} />}

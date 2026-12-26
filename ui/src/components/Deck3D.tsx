@@ -63,11 +63,11 @@ function Body({ w, h, look, portal, children }: {
   return (
     <group ref={group}>
       <RoundedBox args={[W, H, DEPTH]} radius={RADIUS} smoothness={6}>
-        <meshPhysicalMaterial color="#f2f2ef" roughness={0.34} clearcoat={0.9} clearcoatRoughness={0.18} />
+        <meshPhysicalMaterial color="#1d1d1f" roughness={0.42} clearcoat={0.5} clearcoatRoughness={0.35} />
       </RoundedBox>
       <mesh>
         <tubeGeometry args={[handle, 48, 0.045, 12, false]} />
-        <meshPhysicalMaterial color="#111" roughness={0.3} clearcoat={1} />
+        <meshStandardMaterial color="#8d8d90" roughness={0.32} metalness={1} />
       </mesh>
       {[-1, 1].map((s) => (
         <RoundedBox key={s} args={[0.34, 0.06, DEPTH * 0.7]} radius={0.025} position={[s * W * 0.34, -H / 2 - 0.02, 0]}>
@@ -84,7 +84,7 @@ function Body({ w, h, look, portal, children }: {
 }
 
 /**
- * The front page's recorder: the tape deck as one solid object (a lit white body with a handle and feet,
+ * The front page's recorder: the tape deck as one solid object (a dark satin body with a handle and feet,
  * the deck's own controls on its face). It turns toward whichever side of the story is speaking and leans toward the pointer.
  */
 export default function Deck3D({ id, drive, look }: { id: string; drive: number | null; look: RefObject<number> }) {
@@ -135,7 +135,7 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
           <Body w={w} h={h} look={look} portal={box}>
             <QueryClientProvider client={qc}>
               <div ref={setFaceEl} style={{ width: w }}>
-                <TapeDeck id={id} autoplay drive={drive} flat />
+                <TapeDeck id={id} autoplay drive={drive} />
               </div>
             </QueryClientProvider>
           </Body>

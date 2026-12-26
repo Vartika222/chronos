@@ -3,13 +3,14 @@ import { useCounts, useExecutions, useWorkers } from '../api'
 import { ErrorNote, StatusMark, shortId } from '../components/common'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
-import { ago, clock, duration, useNow } from '../time'
+import { ago, duration, useNow } from '../time'
 
 // three.js is large: only the front page loads it, and only after the rest of the page.
 const Deck3D = lazy(() => import('../components/Deck3D'))
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const SILENT_MS = 60_000 // same rule as the Workers page
+const DUTY = 6 // live workers listed before "All workers"
 
 const num = (n: number) => n.toLocaleString()
 const plural = (n: number, word: string) => `${num(n)} ${word}${n === 1 ? '' : 's'}`
@@ -24,11 +25,6 @@ export function headline(day: Record<string, number>, runningNow: number): strin
   if (runningNow > 0) return `${num(runningNow)} running, nothing failed`
   if (sum(day) === 0) return 'A quiet day: nothing ran'
   return `${plural(day.COMPLETED ?? 0, 'execution')} completed, none failed`
-}
-
-/** A one-line summary of the last day. */
-export function deck(day: Record<string, number>, liveWorkers: number): string {
-  return `${num(day.COMPLETED ?? 0)} completed and ${num(failures(day))} failed since this time yesterday, with ${plural(liveWorkers, 'worker')} on duty.`
 }
 
 /** The last day's numbers as a sentence. */
@@ -49,22 +45,18 @@ const CHAPTERS = [
   {
     title: 'Every change is written down',
     body: 'Each state change commits in one transaction with its history event. Nothing in Chronos happens off the record, so the history is the execution.',
-    fact: 'one transaction · one event',
   },
   {
     title: 'Workers claim, then hold a lease',
     body: 'A worker long-polls its queue and claims a step with SKIP LOCKED. It holds a 30-second lease and a fencing token, and heartbeats to keep them.',
-    fact: 'lease 30 s · a new token per claim',
   },
   {
     title: 'When a worker dies, its lease runs out',
     body: 'The sweeper finds the expired lease, writes LEASE_EXPIRED and schedules the step again for any worker. A late result from the old worker carries a stale token and is refused.',
-    fact: 'at least once · late results refused',
   },
   {
     title: 'So any run can be replayed',
     body: 'Scrub the tape to any moment and see the graph exactly as the engine saw it. A running execution keeps recording at the end of the tape.',
-    fact: 'history · claims · retries',
   },
 ]
 
@@ -94,7 +86,6 @@ function useScrollStory() {
       const device = el.querySelector<HTMLElement>('.hero-device')
       if (!mq || mq.matches) {
         chapters.forEach((c) => c.removeAttribute('style'))
-        el.removeAttribute('style')
         device?.removeAttribute('style')
         moved = { x: 0, y: 0 }
         look.current = -1
@@ -134,7 +125,6 @@ function useScrollStory() {
         device.toggleAttribute('data-away', t1 > 0.4)
       }
       look.current = -1 + t1 + t2 // faces the hero, then straight ahead, then the chapters on the right
-      el.style.setProperty('--ghost', `${(p * -38).toFixed(2)}%`)
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
       setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
     }
@@ -160,7 +150,7 @@ export function FrontPage() {
   const all = useCounts()
   const failed = useExecutions('FAILED', '', 4)
   const running = useExecutions('RUNNING', '', 6)
-  const recent = useExecutions('', '', 6)
+  const recent = useExecutions('', '', 3)
   const workers = useWorkers()
   const [picked, setPicked] = useState<string | null>(null)
 
@@ -173,27 +163,25 @@ export function FrontPage() {
   const err = day.error ?? all.error ?? failed.error ?? running.error ?? workers.error ?? recent.error
   const tapeId = picked ?? recent.data?.[0]?.id
   const story = useScrollStory()
+  const band = useRef<HTMLDivElement>(null)
 
   return (
     <div className="front">
       <section className="scrolly" ref={story.ref} aria-labelledby="h-hero">
         <div className="scrolly-pin">
-        <div className="ghost" aria-hidden="true">Chronos</div>
         <div className="scrolly-text">
         <div className="chapter chapter-hero">
           <h1 id="h-hero">{day.data && all.data ? headline(day.data, runningNow) : 'Reading the ledger…'}</h1>
           {day.data && workers.data && <p className="hero-lede">{lede(day.data, runningNow, live.length)}</p>}
           <div className="hero-cta">
-            <a className="pill" href="#/executions">Open executions</a>
-            <a className="btn" href="#/workers">Workers</a>
+            <a className="btn btn-primary" href="#/executions">Open executions</a>
+            <button type="button" className="btn" onClick={() => band.current?.scrollIntoView()}>Skip to live status</button>
           </div>
-          <p className="hero-meta">Updated {clock(new Date(now).toISOString())} · refreshed every 2 s · scroll to scrub the tape</p>
         </div>
         {CHAPTERS.map((c) => (
           <div className="chapter" key={c.title}>
             <h2>{c.title}</h2>
             <p>{c.body}</p>
-            <p className="chapter-fact">{c.fact}</p>
           </div>
         ))}
         </div>
@@ -224,7 +212,7 @@ export function FrontPage() {
 
       {err && <ErrorNote error={err} what="the front page" />}
 
-      <div className="band">
+      <div className="band" ref={band}>
         <section aria-labelledby="h-running">
           <h2 id="h-running">Running now</h2>
           {running.data?.length === 0 && <p className="quiet">Nothing is running.</p>}
@@ -258,36 +246,29 @@ export function FrontPage() {
           <h2 id="h-duty">On duty</h2>
           {workers.data && live.length === 0 && <p className="quiet">No worker has polled in the last minute. Queued steps wait until one does.</p>}
           <ul className="brief">
-            {live.map((w) => (
+            {live.slice(0, DUTY).map((w) => (
               <li key={w.id}>
                 <span><span className="mono">{w.id}</span> <span className="muted">{w.queues.join(', ')}</span></span>
                 <span className="mono muted">{ago(w.last_heartbeat, now)}</span>
               </li>
             ))}
           </ul>
-          {silent > 0 && <a className="link" href="#/workers">{plural(silent, 'silent worker')} not shown</a>}
+          {live.length + silent > Math.min(live.length, DUTY) && <a className="link" href="#/workers">All {plural(live.length + silent, 'worker')}</a>}
         </section>
       </div>
 
       <section className="ledger" aria-labelledby="h-ledger">
-        <div className="ledger-text">
-          <h2 id="h-ledger">The ledger</h2>
-          {day.data && workers.data && <p>{deck(day.data, live.length)}</p>}
-          <p className="muted">
-            Every step runs at least once. A worker that dies is found within one 30-second lease and its step runs again elsewhere; a late
-            result from a worker that lost its lease is refused.
-          </p>
-        </div>
+        <h2 id="h-ledger">Totals</h2>
         <table className="table numbers">
           <thead>
             <tr><th>Status</th><th className="num">Last 24 hours</th><th className="num">All time</th></tr>
           </thead>
           <tbody>
             {rows.map((s) => (
-              <tr key={s}>
+              <tr key={s} data-zero={!day.data?.[s] && !all.data?.[s] ? true : undefined}>
                 <td><a className="plain" href={listHref(s, '')}><StatusMark status={s} /></a></td>
-                <td className="num mono">{num(day.data?.[s] ?? 0)}</td>
-                <td className="num mono">{num(all.data?.[s] ?? 0)}</td>
+                <td className="num">{num(day.data?.[s] ?? 0)}</td>
+                <td className="num">{num(all.data?.[s] ?? 0)}</td>
               </tr>
             ))}
           </tbody>

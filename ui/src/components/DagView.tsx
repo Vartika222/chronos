@@ -54,7 +54,10 @@ const nodeTypes = { step: StepNode }
 export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; states: StepState[]; attempts: Attempt[] }) {
   // Undo lines make nodes taller, so rows spread out once any step has one.
   const tall = states.some((s) => s.step_id.endsWith(':compensate'))
-  const pos = useMemo(() => layout(steps, tall ? 128 : ROW_H), [steps, tall])
+  const rowH = tall ? 128 : ROW_H
+  const pos = useMemo(() => layout(steps, rowH), [steps, rowH])
+  const ys = Object.values(pos).map((p) => p.y)
+  const height = Math.min(560, Math.max(...ys) - Math.min(...ys) + rowH + 72) // as tall as its rows need
   const nodes: Node<StepData>[] = steps.map((step) => {
     const mine = attempts.filter((a) => a.step_id === step.id)
     const u = states.find((x) => x.step_id === undoOf(step.id)) // its compensation step, once scheduled
@@ -74,11 +77,11 @@ export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; st
       target: s.id,
       type: 'smoothstep',
       animated: running.has(s.id),
-      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: '#7f7f7f' },
+      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: '#5c5c5c' },
     })),
   )
   return (
-    <div className="dag" role="img" aria-label={`Workflow graph: ${nodes.map((n) => `${n.id} ${statusInfo(n.data.status).label}${n.data.undo ? `, undo ${statusInfo(n.data.undo).label}` : ''}`).join(', ')}`}>
+    <div className="dag" style={{ height }} role="img" aria-label={`Workflow graph: ${nodes.map((n) => `${n.id} ${statusInfo(n.data.status).label}${n.data.undo ? `, undo ${statusInfo(n.data.undo).label}` : ''}`).join(', ')}`}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

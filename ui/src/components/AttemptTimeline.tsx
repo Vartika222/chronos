@@ -60,7 +60,6 @@ export function AttemptTimeline({ steps, attempts, from, to }: { steps: Workflow
               <th className="num">#</th>
               <th>Worker</th>
               <th>Started</th>
-              <th>Ended</th>
               <th className="num">Duration</th>
               <th>Result</th>
               <th>Error</th>
@@ -71,11 +70,10 @@ export function AttemptTimeline({ steps, attempts, from, to }: { steps: Workflow
               {rows.map((a, i) => (
                 <tr key={a.attempt} data-result={resultOf(a)}>
                   {i === 0 && <th scope="rowgroup" rowSpan={rows.length} className="step-cell">{step}</th>}
-                  <td className="num mono">{a.attempt}</td>
+                  <td className="num">{a.attempt}</td>
                   <td className="mono">{a.worker_id}</td>
-                  <td className="mono">{clock(a.started_at)}</td>
-                  <td className="mono">{a.ended_at ? clock(a.ended_at) : '—'}</td>
-                  <td className="num mono">{duration(end(a) - Date.parse(a.started_at))}</td>
+                  <td className="nums">{clock(a.started_at)}</td>
+                  <td className="num">{duration(end(a) - Date.parse(a.started_at))}</td>
                   <td><StatusMark status={resultOf(a)} /></td>
                   <td className="err">{a.error}</td>
                 </tr>

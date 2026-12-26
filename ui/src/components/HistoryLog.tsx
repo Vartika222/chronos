@@ -1,6 +1,6 @@
 import type { HistoryEvent } from '../api'
 import { statusInfo } from '../status'
-import { clock } from '../time'
+import { clock, duration } from '../time'
 import { Json } from './common'
 
 const BAD = /FAILED|EXPIRED|TIMED_OUT|CANCELLED/
@@ -24,7 +24,7 @@ export function HistoryLog({ events }: { events: HistoryEvent[] }) {
                 {worker_id != null && worker_id !== '' && <span className="muted"> · {String(worker_id)}</span>}
                 {activity != null && <span className="muted"> · {String(activity)}</span>}
                 {then != null && <span className="muted"> · then {statusInfo(String(then)).label.toLowerCase()}</span>}
-                <time className="history-at mono" dateTime={e.at}>{clock(e.at)}</time>
+                <time className="history-at nums" dateTime={e.at} title={clock(e.at)}>+{duration(Date.parse(e.at) - Date.parse(events[0].at))}</time>
               </summary>
               <Json value={e.data} />
             </details>

@@ -31,7 +31,7 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
           go(status, draft.trim())
         }}
       >
-        <div className="segmented" role="group" aria-label="Filter by status">
+        <div className="tabs" role="group" aria-label="Filter by status">
           {['', ...EXEC_FILTERS].map((s) => (
             <a key={s || 'all'} href={listHref(s, workflow)} aria-current={s === status ? 'true' : undefined}>
               {s ? statusInfo(s).label : 'All'}
@@ -67,10 +67,10 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
               <th>Status</th>
               <th>Workflow</th>
               <th>Execution</th>
-              <th>Started</th>
-              <th>Updated</th>
+              <th className="wide">Started</th>
+              <th className="wide">Updated</th>
               <th className="num">Duration</th>
-              <th className="num">LLM cost</th>
+              <th className="num wide">LLM cost</th>
             </tr>
           </thead>
           <tbody>
@@ -113,10 +113,10 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
                       {shortId(x.id)}
                     </a>
                   </td>
-                  <td className="mono" title={x.created_at}>{clock(x.created_at)}</td>
-                  <td className="muted" title={x.updated_at}>{ago(x.updated_at, now)}</td>
-                  <td className="num mono">{duration(end - Date.parse(x.created_at))}</td>
-                  <td className="num mono">{x.cost_usd ? usd(x.cost_usd) : '—'}</td>
+                  <td className="wide nums" title={x.created_at}>{clock(x.created_at)}</td>
+                  <td className="muted wide nums" title={x.updated_at}>{ago(x.updated_at, now)}</td>
+                  <td className="num">{duration(end - Date.parse(x.created_at))}</td>
+                  <td className="num wide">{x.cost_usd ? usd(x.cost_usd) : '—'}</td>
                 </tr>
               )
             })}

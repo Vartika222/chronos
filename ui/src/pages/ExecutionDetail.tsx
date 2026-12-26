@@ -48,15 +48,8 @@ export function ExecutionDetail({ id }: { id: string }) {
           </>
         }
       >
-        <StatusMark status={x.status} stamp />
-        <dl className="facts">
-          <div><dt>Started</dt><dd className="mono">{clock(x.created_at)}</dd></div>
-          <div><dt>{isTerminal(x.status) ? 'Took' : 'Running for'}</dt><dd className="mono">{duration(end - Date.parse(x.created_at))}</dd></div>
-          <div><dt>Updated</dt><dd>{ago(x.updated_at, now)}</dd></div>
-          {!!x.usage?.calls && <div><dt>LLM cost</dt><dd className="mono">{usd(x.usage.cost_usd)}</dd></div>}
-        </dl>
         <div className="actions">
-          <CancelButton id={x.id} disabled={!cancellable(x.status)} why={x.status === 'COMPENSATING' ? 'An execution cannot be cancelled while it is compensating' : undefined} />
+          {!isTerminal(x.status) && <CancelButton id={x.id} disabled={!cancellable(x.status)} why={x.status === 'COMPENSATING' ? 'An execution cannot be cancelled while it is compensating' : undefined} />}
           {x.retried_by ? (
             <a className="btn" href={`#/executions/${x.retried_by}`}>Open retry {shortId(x.retried_by)}</a>
           ) : (
@@ -64,6 +57,15 @@ export function ExecutionDetail({ id }: { id: string }) {
           )}
         </div>
       </Banner>
+      <div className="summary">
+        <StatusMark status={x.status} stamp />
+        <dl className="facts">
+          <div><dt>Started</dt><dd>{clock(x.created_at)}</dd></div>
+          <div><dt>{isTerminal(x.status) ? 'Took' : 'Running for'}</dt><dd>{duration(end - Date.parse(x.created_at))}</dd></div>
+          <div><dt>Updated</dt><dd>{ago(x.updated_at, now)}</dd></div>
+          {!!x.usage?.calls && <div><dt>LLM cost</dt><dd>{usd(x.usage.cost_usd)}</dd></div>}
+        </dl>
+      </div>
 
       {x.status === 'COMPENSATING' && (
         <p className="note">Undoing its started steps, newest first. When that finishes it ends as {statusInfo(then ?? 'FAILED').label.toLowerCase()}.</p>
@@ -84,17 +86,15 @@ export function ExecutionDetail({ id }: { id: string }) {
         )}
       </Section>
 
-      <Section title="Replay" aside={<span className="muted">History and worker claims, frame by frame</span>}>
-        <div className="replay">
-          <TapeDeck key={x.id} id={x.id} />
-        </div>
-      </Section>
-
       <Section title="Attempts" aside={<Legend />}>
         {attempts.error && <ErrorNote error={attempts.error} what="attempts" />}
         {attempts.data && workflow.data && (
           <AttemptTimeline steps={workflow.data.steps} attempts={attempts.data} from={x.created_at} to={end} />
         )}
+      </Section>
+
+      <Section title="Replay" aside={<span className="muted">History and worker claims, frame by frame</span>}>
+        <TapeDeck key={x.id} id={x.id} />
       </Section>
 
       {x.costs?.length > 0 && (
@@ -165,7 +165,7 @@ function RetryButton({ id }: { id: string }) {
   const retry = useRetry(id)
   return (
     <>
-      <button type="button" className="btn" disabled={retry.isPending} title="Start a new run of the same version with the same input" onClick={() => retry.mutate()}>
+      <button type="button" className="btn btn-primary" disabled={retry.isPending} title="Start a new run of the same version with the same input" onClick={() => retry.mutate()}>
         {retry.isPending ? 'Retrying…' : 'Retry as new run'}
       </button>
       {retry.error && <span className="action-error" role="alert">{retry.error.message}</span>}

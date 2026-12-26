@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { isTerminal, useExecution, type WorkflowStep } from '../api'
 import { pause, stateAt, tape, type Frame } from '../replay'
 import { statusInfo, undoOf } from '../status'
@@ -20,8 +20,7 @@ export const describe = (f: Frame) =>
  * The history tape deck: replays an execution's recorded history (plus worker claims) frame by frame,
  * lighting the graph as it goes. A running execution records: at the end of the tape it follows new events live.
  */
-/** flat: just the panel, no CSS body or pointer tilt (on the front page, Deck3D gives it a real 3D body instead). */
-export function TapeDeck({ id, autoplay = false, drive = null, flat = false }: { id: string; autoplay?: boolean; drive?: number | null; flat?: boolean }) {
+export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; autoplay?: boolean; drive?: number | null }) {
   const { exec, workflow, attempts, history } = useExecution(id)
   const frames = useMemo(() => tape(history.data ?? [], attempts.data ?? []), [history.data, attempts.data])
   const n = frames.length
@@ -79,19 +78,8 @@ export function TapeDeck({ id, autoplay = false, drive = null, flat = false }: {
   }
   const loadError = exec.error ?? history.error ?? attempts.error
 
-  const body = (
-    <div className={flat ? 'deck deck-flat' : 'deck'} role="group" aria-label="History tape deck">
-      {!flat && (
-        <>
-          {EDGES.map((z) => <div key={z} className="deck-slice" style={{ '--z': z } as CSSProperties} aria-hidden="true" />)}
-          <div className="deck-sheen" aria-hidden="true" />
-          <svg className="deck-stamp" viewBox="0 0 120 120" aria-hidden="true">
-            <path d={scallop(60, 60, 56, 50, 20)} />
-            <text x="60" y="54" className="deck-stamp-small">RECORDED BY</text>
-            <text x="60" y="76" className="deck-stamp-big">CHRONOS</text>
-          </svg>
-        </>
-      )}
+  return (
+    <div className="deck" role="group" aria-label="History tape deck">
       <div className="deck-face">
         <div className="deck-grille" aria-hidden="true" />
         <div className="deck-screen">
@@ -146,30 +134,6 @@ export function TapeDeck({ id, autoplay = false, drive = null, flat = false }: {
       </div>
     </div>
   )
-  if (flat) return body
-  return (
-    <div className="deck-stage" onPointerMove={tilt} onPointerLeave={untilt}>
-      <div className="deck-floor" aria-hidden="true" />
-      {body}
-    </div>
-  )
-}
-
-// The body's thickness: stacked slices behind the face.
-const EDGES = [1, 2, 3, 4, 5, 6, 7]
-
-const canTilt = () => typeof matchMedia === 'function' && matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches
-
-/** Leans the deck toward the pointer (CSS variables only, no re-render). */
-function tilt(e: PointerEvent<HTMLDivElement>) {
-  if (!canTilt()) return
-  const r = e.currentTarget.getBoundingClientRect()
-  e.currentTarget.style.setProperty('--px', (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3))
-  e.currentTarget.style.setProperty('--py', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3))
-}
-function untilt(e: PointerEvent<HTMLDivElement>) {
-  e.currentTarget.style.removeProperty('--px')
-  e.currentTarget.style.removeProperty('--py')
 }
 
 function Icon({ d }: { d: string }) {
@@ -178,17 +142,6 @@ function Icon({ d }: { d: string }) {
       <path d={d} fill="currentColor" />
     </svg>
   )
-}
-
-/** A postage-stamp edge: a circle with `bumps` scallops between radius r and rIn. */
-function scallop(cx: number, cy: number, r: number, rIn: number, bumps: number) {
-  const pts: string[] = []
-  for (let i = 0; i <= bumps * 8; i++) {
-    const a = (i / (bumps * 8)) * Math.PI * 2
-    const rr = rIn + (r - rIn) * Math.abs(Math.cos((a * bumps) / 2))
-    pts.push(`${(cx + rr * Math.cos(a)).toFixed(2)},${(cy + rr * Math.sin(a)).toFixed(2)}`)
-  }
-  return `M${pts.join('L')}Z`
 }
 
 function MiniGraph({ steps, states, frames, pos }: { steps: WorkflowStep[]; states: Record<string, string>; frames: Frame[]; pos: number }) {
