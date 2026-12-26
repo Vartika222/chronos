@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { apiKey, UNAUTHORIZED } from './api'
+import { apiKey, DEMO, UNAUTHORIZED } from './api'
 import { Banner } from './components/common'
 import { ExecutionDetail } from './pages/ExecutionDetail'
 import { ExecutionList } from './pages/ExecutionList'
@@ -25,6 +25,7 @@ export function App() {
           <a href="#/" aria-current={route.page === 'front' ? 'page' : undefined}>Overview</a>
           <a href="#/executions" aria-current={route.page === 'list' || route.page === 'execution' ? 'page' : undefined}>Executions</a>
           <a href="#/workers" aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</a>
+          {DEMO && <a href="../">Recorded demo · docs</a>}
           {apiKey.get() && (
             <button type="button" className="link" onClick={() => { apiKey.set(''); setNeedKey(true) }}>
               Forget API key

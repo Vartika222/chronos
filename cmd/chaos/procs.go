@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"chronos/examples/payment"
@@ -89,7 +88,7 @@ func (p *proc) pause() bool {
 	if !p.alive() || p.paused {
 		return false
 	}
-	p.paused = p.cmd.Process.Signal(syscall.SIGSTOP) == nil
+	p.paused = p.cmd.Process.Signal(sigStop) == nil
 	return p.paused
 }
 
@@ -97,7 +96,7 @@ func (p *proc) resume() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.alive() && p.paused {
-		_ = p.cmd.Process.Signal(syscall.SIGCONT)
+		_ = p.cmd.Process.Signal(sigCont)
 		p.paused = false
 	}
 }

@@ -96,6 +96,9 @@ export const apiKey = {
   set: (k: string) => (k ? localStorage.setItem(KEY, k) : localStorage.removeItem(KEY)),
 }
 
+/** The static demo on the project site: recorded data, no server. Other builds drop this code. */
+export const DEMO = import.meta.env.MODE === 'demo'
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message)
@@ -103,6 +106,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  if (DEMO) return (await import('./demo')).demo(path, init) as T
   const headers: Record<string, string> = { Accept: 'application/json' }
   const key = apiKey.get()
   if (key) headers.Authorization = `Bearer ${key}`

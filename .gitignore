@@ -6,3 +6,5 @@ testdata/rapid/
 __pycache__/
 .pytest_cache/
 /chronos-mcp
+/dist/
+/site/

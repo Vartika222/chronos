@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && touch dist/.gitkeep",
+    "demo": "vite build --mode demo --base ./ --emptyOutDir",
     "test": "vitest run"
   },
   "dependencies": {

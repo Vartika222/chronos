@@ -1,0 +1,27 @@
+# On a version tag (.github/workflows/release.yml): one archive per platform with the server (console built in),
+# the MCP server and the chaos tool. Try it without publishing: goreleaser release --snapshot --clean
+version: 2
+project_name: chronos
+before:
+  hooks:
+    - npm --prefix ui ci
+    - npm --prefix ui run build
+builds:
+  - &build
+    id: chronos-server
+    main: ./cmd/chronos-server
+    binary: chronos-server
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+  - {<<: *build, id: chronos-mcp, main: ./cmd/chronos-mcp, binary: chronos-mcp}
+  - {<<: *build, id: chronos-chaos, main: ./cmd/chaos, binary: chronos-chaos}
+archives:
+  - name_template: "chronos_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md]
+    format_overrides: [{goos: windows, formats: [zip]}]
+checksum: {name_template: checksums.txt}
+changelog: {use: github-native}
+release: {prerelease: auto}

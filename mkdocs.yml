@@ -1,0 +1,40 @@
+# The project site (GitHub Pages, .github/workflows/pages.yml). Preview: uvx --with mkdocs-material==9.8.3 mkdocs serve
+site_name: Chronos
+site_url: https://vartika222.github.io/chronos/
+site_description: A small durable-execution engine on one Postgres database
+repo_url: https://github.com/Vartika222/chronos
+edit_uri: ""
+theme:
+  name: material
+  font: false # system fonts: no requests to Google
+  palette: {scheme: slate, primary: black, accent: teal}
+markdown_extensions:
+  - attr_list
+  - pymdownx.superfences:
+      custom_fences:
+        - {name: mermaid, class: mermaid, format: !!python/name:pymdownx.superfences.fence_code_format }
+hooks: [docs/site_hooks.py]
+exclude_docs: |
+  build-plan.md
+  design.md
+  prd.md
+  site_hooks.py
+validation: {links: {not_found: warn, unrecognized_links: ignore}, omitted_files: ignore}
+nav:
+  - Home: index.md
+  - Results:
+      - Chaos test: phase10/README.md
+      - Kubernetes and failover: phase11/README.md
+      - Console and metrics: phase9/README.md
+      - Benchmarks: benchmarks.md
+  - Several machines: machines.md
+  - Decisions:
+      - Postgres as the queue: adr/0001-postgres-as-the-queue.md
+      - At least once, with idempotency keys: adr/0002-at-least-once-with-idempotency-keys.md
+      - Notify outside transactions: adr/0003-notify-outside-transactions.md
+      - Clock: adr/0004-clock.md
+      - Sagas: adr/0005-saga-compensates-started-steps.md
+      - Saved agent calls: adr/0006-agent-runs-save-calls-inside-one-step.md
+      - Tenants: adr/0007-tenants-are-namespaces.md
+      - Synchronous replication: adr/0008-synchronous-replication.md
+      - Archiving: adr/0009-archive-ended-runs-by-moving-them.md

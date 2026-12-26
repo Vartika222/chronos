@@ -1,5 +1,5 @@
 name: release
-# On a version tag: build the server image, push it to GHCR, attach an SBOM and sign it with the
+# On a version tag: attach downloads for every platform to a GitHub release (.goreleaser.yaml), and build the server image, push it to GHCR, attach an SBOM and sign it with the
 # workflow's own identity (keyless: no signing key or registry password is stored anywhere). Verify:
 #   cosign verify ghcr.io/vartika222/chronos-server:v1.0.0 \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -11,6 +11,24 @@ on:
 permissions: {}
 
 jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   image:
     runs-on: ubuntu-latest
     permissions:
