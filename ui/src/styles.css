@@ -255,14 +255,14 @@ tr[data-silent] td { color: var(--muted); }
 .front { position: relative; }
 
 /* The scroll story: the first screen pins while chapters pass and the deck loops and scrubs (FrontPage useScrollStory) */
-.scrolly { position: relative; height: 480vh; }
-@media (min-width: 1200px) { .scrolly { height: 560vh; } } /* one more beat: the deck alone at the centre */
+.scrolly { position: relative; height: 260vh; } /* 40vh of scroll per beat */
+@media (min-width: 1200px) { .scrolly { height: 300vh; } } /* one more beat: the deck alone at the centre */
 .scrolly-pin {
   position: sticky; top: 0; height: 100vh; min-height: 640px;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 72px; align-items: center;
 }
 .scrolly-text { position: relative; z-index: 1; display: grid; align-items: center; }
-.chapter { grid-area: 1 / 1; will-change: opacity, transform, filter; }
+.chapter { grid-area: 1 / 1; will-change: opacity, transform; }
 .chapter:not(.chapter-hero) { opacity: 0; pointer-events: none; }
 .chapter h1 { font: clamp(44px, 5.4vw, 76px)/1 var(--serif); letter-spacing: -0.035em; text-wrap: balance; max-width: 14ch; }
 .chapter h2 { font: clamp(36px, 4.4vw, 62px)/1.04 var(--serif); letter-spacing: -0.03em; text-wrap: balance; max-width: 12ch; }

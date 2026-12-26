@@ -54,7 +54,7 @@ function Body({ w, h, look, portal, children }: {
     if (!g) return
     const l = look.current ?? -1 // which side of the page is speaking: the deck turns its face toward it, never away
     const { x: px, y: py } = pointer.current
-    const k = calm ? 1000 : 3
+    const k = calm ? 1000 : 7
     g.rotation.y = MathUtils.damp(g.rotation.y, l * turn + px * 0.2, k, dt)
     g.rotation.x = MathUtils.damp(g.rotation.x, 0.1 + (1 - Math.abs(l)) * 0.08 + py * 0.1, k, dt) // dips mid-turn
     g.rotation.z = MathUtils.damp(g.rotation.z, l * 0.025, k, dt)

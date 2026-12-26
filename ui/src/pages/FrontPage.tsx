@@ -63,10 +63,12 @@ const CHAPTERS = [
 // Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
 const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 
+const SPRING = 8 // stiffness: a beat plays in about 0.7 s
 const ease = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k) }
 
 /**
- * Pins the hero and turns scroll progress through it into the story: on wide screens the deck moves from the
+ * Pins the hero and tells the story as you scroll. Scroll only picks the beat; a spring then plays the move to it,
+ * so wherever scrolling stops, the page comes to rest on one whole chapter. On wide screens the deck moves from the
  * right column to the centre, holds there for one beat, then goes on to the left while the chapters follow on
  * the right, the deck turning to face the text (look: -1 left, 0 ahead, +1 right). The tape scrubs throughout.
  */
@@ -79,8 +81,9 @@ function useScrollStory() {
     if (!el) return
     const mq = typeof matchMedia === 'function' ? matchMedia(STILL) : null
     let raf = 0
+    let before = 0, at = -1, v = 0 // the spring: where the story is, in beats (-1: not placed yet), and its speed
     let moved = { x: 0, y: 0 } // the device's current travel, taken off when measuring where it rests
-    const update = () => {
+    const update = (t: number) => {
       raf = 0
       const chapters = el.querySelectorAll<HTMLElement>('.chapter')
       const device = el.querySelector<HTMLElement>('.hero-device')
@@ -88,29 +91,37 @@ function useScrollStory() {
         chapters.forEach((c) => c.removeAttribute('style'))
         device?.removeAttribute('style')
         moved = { x: 0, y: 0 }
+        at = -1
         look.current = -1
         setDrive(null)
         return
       }
       const r = el.getBoundingClientRect()
-      const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)))
+      const scrolled = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)))
       const last = chapters.length - 1
       const pin = el.querySelector<HTMLElement>('.scrolly-pin')!
       const travel = getComputedStyle(pin).getPropertyValue('--travel').trim() === '1' // set by CSS where both sides have room
       // Story beats: hero, (wide screens) the deck alone at the centre, then each chapter.
       const beats = travel ? last + 1 : last
-      const at = p * beats
+      const target = Math.round(scrolled * beats)
+      if (at < 0) at = target
+      const dt = before ? Math.min(0.1, (t - before) / 1000) : 0.016
+      // Critically damped spring, solved exactly: no overshoot, and the same speed at any frame rate.
+      const gap = at - target, c = v + SPRING * gap, fade = Math.exp(-SPRING * dt)
+      at = target + (gap + c * dt) * fade
+      v = (v - SPRING * c * dt) * fade
+      const resting = Math.abs(target - at) < 0.002 && Math.abs(v) < 0.02
+      if (resting) { at = target; v = 0 }
+      const p = at / beats
       chapters.forEach((c, i) => {
         const d = at - (travel && i ? i + 1 : i)
-        const off = Math.max(0, Math.abs(d) - 0.22) // each chapter holds still and sharp around its point
-        const o = Math.max(0, 1 - off * 2.6)
+        const o = Math.max(0, 1 - Math.abs(d) * 2.2) // gone by halfway, so two chapters never overlap
         c.style.opacity = o.toFixed(3)
-        c.style.transform = `translate3d(${(travel && i ? off * 90 : 0).toFixed(1)}px, ${(-Math.sign(d) * off * (travel ? 50 : 110)).toFixed(1)}px, 0)`
-        c.style.filter = off ? `blur(${Math.min(12, off * 22).toFixed(1)}px)` : ''
+        c.style.transform = `translate3d(0, ${(-d * 56).toFixed(1)}px, 0)`
         c.style.pointerEvents = o > 0.5 ? 'auto' : 'none'
       })
-      const t1 = travel ? ease((at - 0.15) / 0.7) : 0 // to the centre as the hero gives way
-      const t2 = travel ? ease((at - 1.15) / 0.7) : 0 // then on to the left as chapter one arrives
+      const t1 = travel ? ease(at) : 0 // to the centre as the hero gives way
+      const t2 = travel ? ease(at - 1) : 0 // then on to the left as chapter one arrives
       if (device) {
         const deck = device.querySelector('.deck3d') ?? device
         const b = deck.getBoundingClientRect(), dv = device.getBoundingClientRect(), pr = pin.getBoundingClientRect()
@@ -126,10 +137,12 @@ function useScrollStory() {
       }
       look.current = -1 + t1 + t2 // faces the hero, then straight ahead, then the chapters on the right
       const start = 0.5 / last // the tape starts scrubbing halfway to the first chapter
-      setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 400) / 400)
+      setDrive(p < start ? null : Math.round(((p - start) / (1 - start)) * 100) / 100)
+      before = resting ? 0 : t
+      if (!resting) raf = requestAnimationFrame(update)
     }
     const on = () => (raf ||= requestAnimationFrame(update))
-    update()
+    update(0)
     addEventListener('scroll', on, { passive: true })
     addEventListener('resize', on)
     mq?.addEventListener('change', on)
