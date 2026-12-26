@@ -46,4 +46,6 @@ docker run -d --name chronos-db -p 5432:5432 -e POSTGRES_USER=chronos -e POSTGRE
 DATABASE_URL='postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable' ./chronos-server
 ```
 
+The programs aren't signed with an Apple certificate, so a Mac blocks them if a browser downloaded them. Clear that in the unpacked folder with `xattr -d com.apple.quarantine chronos-*`.
+
 Then open [localhost:8080/ui](http://localhost:8080/ui/). The [README](https://github.com/Vartika222/chronos#readme) covers writing workflows, the Go and Python SDKs, and the MCP server.
