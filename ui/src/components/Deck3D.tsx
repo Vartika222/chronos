@@ -1,4 +1,4 @@
-import { ContactShadows, Environment, Html, Lightformer, RoundedBox } from '@react-three/drei'
+import { Environment, Html, Lightformer, RoundedBox } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -63,7 +63,7 @@ function Body({ w, h, look, portal, children }: {
   return (
     <group ref={group}>
       <RoundedBox args={[W, H, DEPTH]} radius={RADIUS} smoothness={6}>
-        <meshPhysicalMaterial color="#1d1d1f" roughness={0.42} clearcoat={0.5} clearcoatRoughness={0.35} />
+        <meshStandardMaterial color="#1d1d1f" roughness={0.38} />
       </RoundedBox>
       <mesh>
         <tubeGeometry args={[handle, 48, 0.045, 12, false]} />
@@ -120,9 +120,10 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
     <div className="deck3d" ref={box} style={{ height: h + 2 * PAD_Y }}>
       <Canvas
         camera={{ fov: 30, near: 10, far: 5000 }}
-        dpr={[1, 2]}
+        dpr={[1, 1.5]} // the face is DOM and stays sharp; only the body is drawn here
         frameloop={onScreen ? 'always' : 'never'}
         fallback={null}
+        resize={{ scroll: false, offsetSize: true }} // moving the deck is not a resize: else the canvas is rebuilt on every scrolled frame
       >
         <Rig />
         <Environment resolution={256}>
@@ -139,7 +140,6 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
               </div>
             </QueryClientProvider>
           </Body>
-          <ContactShadows position={[0, (-h * U) / 2 - 0.06, 0]} opacity={0.6} blur={2.4} scale={[w * U * 1.4, 1.2]} far={1} />
         </group>
       </Canvas>
     </div>

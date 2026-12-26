@@ -63,12 +63,39 @@ const CHAPTERS = [
 // Below this width, or with reduced motion, the story is plain stacked text and nothing is scroll-driven.
 const STILL = '(max-width: 960px), (prefers-reduced-motion: reduce)'
 
-const SPRING = 8 // stiffness: a beat plays in about 0.7 s
+const SPRING = 5.5 // stiffness: a beat plays in about 1 s
+
+/**
+ * Tells a new wheel gesture from the momentum a trackpad keeps sending after the fingers lift: momentum only slows,
+ * so a new gesture comes after a real pause, or as a rise in speed once the last step has had time to play.
+ * Speed is taken over 60 ms or more, because a busy browser merges events or delivers them in clumps.
+ */
+export function gestures() {
+  let last = -Infinity, speed = 0, began = -Infinity, from = 0, sum = 0
+  return (t: number, delta: number) => {
+    const paused = t - last > 400
+    last = t
+    if (paused) {
+      began = from = t
+      speed = sum = 0
+      return true
+    }
+    sum += Math.abs(delta)
+    if (t - from < 60) return false
+    const s = sum / (t - from) // px per ms
+    from = t
+    sum = 0
+    const fresh = t - began > 800 && s > speed * 1.5 + 0.3
+    speed = Math.max(s, speed * 0.75)
+    if (fresh) began = t
+    return fresh
+  }
+}
 const ease = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k) }
 
 /**
  * Pins the hero and tells the story as you scroll. Scroll only picks the beat; a spring then plays the move to it,
- * so wherever scrolling stops, the page comes to rest on one whole chapter. On wide screens the deck moves from the
+ * so wherever scrolling stops, the page comes to rest on one whole chapter, and one wheel gesture is one beat. On wide screens the deck moves from the
  * right column to the centre, holds there for one beat, then goes on to the left while the chapters follow on
  * the right, the deck turning to face the text (look: -1 left, 0 ahead, +1 right). The tape scrubs throughout.
  */
@@ -141,15 +168,46 @@ function useScrollStory() {
       before = resting ? 0 : t
       if (!resting) raf = requestAnimationFrame(update)
     }
+    // Inside the story one wheel or trackpad gesture is one beat, however hard the flick; its momentum is swallowed.
+    // Touch, keys and the scrollbar scroll as usual.
+    const isNew = gestures()
+    let free = true // this gesture scrolls the page as usual
+    let below = false // the page was last seen past the story
+    const wheel = (e: WheelEvent) => {
+      if (!mq || mq.matches || e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      const fresh = isNew(e.timeStamp, e.deltaY)
+      const top = el.offsetTop, range = el.offsetHeight - innerHeight, y = scrollY - top
+      const travel = getComputedStyle(el.querySelector('.scrolly-pin')!).getPropertyValue('--travel').trim() === '1'
+      const beats = el.querySelectorAll('.chapter').length - (travel ? 0 : 1)
+      const go = (beat: number) => {
+        free = below = false
+        scrollTo({ top: beat ? top + (range * beat) / beats : 0, behavior: 'smooth' })
+      }
+      if (y > range + 2) { // below the story: coming back up stops at its last chapter
+        if (fresh) free = true
+        below = free
+        if (!free) e.preventDefault()
+        return
+      }
+      if (below && e.deltaY < 0) go(beats)
+      else if (fresh) {
+        const next = Math.round((Math.max(0, y) / range) * beats) + Math.sign(e.deltaY)
+        free = next < 0 || next > beats
+        if (!free) go(next)
+      }
+      if (!free) e.preventDefault()
+    }
     const on = () => (raf ||= requestAnimationFrame(update))
     update(0)
     addEventListener('scroll', on, { passive: true })
     addEventListener('resize', on)
+    addEventListener('wheel', wheel, { passive: false })
     mq?.addEventListener('change', on)
     return () => {
       cancelAnimationFrame(raf)
       removeEventListener('scroll', on)
       removeEventListener('resize', on)
+      removeEventListener('wheel', wheel)
       mq?.removeEventListener('change', on)
     }
   }, [])

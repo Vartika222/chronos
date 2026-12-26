@@ -255,8 +255,8 @@ tr[data-silent] td { color: var(--muted); }
 .front { position: relative; }
 
 /* The scroll story: the first screen pins while chapters pass and the deck loops and scrubs (FrontPage useScrollStory) */
-.scrolly { position: relative; height: 260vh; } /* 40vh of scroll per beat */
-@media (min-width: 1200px) { .scrolly { height: 300vh; } } /* one more beat: the deck alone at the centre */
+.scrolly { position: relative; height: 420vh; } /* 80vh per beat: about one press of Space; a wheel gesture is one beat whatever its length */
+@media (min-width: 1200px) { .scrolly { height: 500vh; } } /* one more beat: the deck alone at the centre */
 .scrolly-pin {
   position: sticky; top: 0; height: 100vh; min-height: 640px;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: 72px; align-items: center;
