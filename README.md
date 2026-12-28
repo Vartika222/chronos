@@ -224,3 +224,7 @@ Then ask Claude to "start a py-research run on Postgres as a job queue", "what i
 ## Guarantees
 
 At-least-once execution of each step. A worker that dies is detected within one lease (30 s) and its step reruns elsewhere. Side effects stay single because every attempt carries `idempotency_key = executionId:stepId`, identical across retries; pass it to the external service. A slow worker whose lease was reclaimed has a stale fencing token, so its late result is rejected (HTTP 409). Timers and deadlines fire exactly once, however many servers run (each firing re-checks the timer under the execution lock), within about 0.5 s of their due time when idle and p99 2.5 s late during the 100,000-run chaos test.
+
+## License
+
+[MIT](LICENSE)

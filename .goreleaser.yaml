@@ -20,7 +20,7 @@ builds:
   - {<<: *build, id: chronos-chaos, main: ./cmd/chaos, binary: chronos-chaos}
 archives:
   - name_template: "chronos_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [README.md]
+    files: [LICENSE, README.md]
     format_overrides: [{goos: windows, formats: [zip]}]
 checksum: {name_template: checksums.txt}
 changelog: {use: github-native}
