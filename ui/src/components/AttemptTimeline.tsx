@@ -9,7 +9,7 @@ const TICKS = [0, 0.25, 0.5, 0.75, 1]
 export function AttemptTimeline({ steps, attempts, from, to }: { steps: WorkflowStep[]; attempts: Attempt[]; from: string; to: number }) {
   if (attempts.length === 0) return <p className="note">No attempts yet: no worker has claimed a step of this execution.</p>
   const t0 = Date.parse(from)
-  const span = Math.max(to - t0, 1)
+  const span = Math.max(to - t0, ...attempts.map((a) => (a.ended_at ? Date.parse(a.ended_at) - t0 : 1))) // an attempt can be fresher than the run's own state
   const pct = (t: number) => `${(((t - t0) / span) * 100).toFixed(3)}%`
   // Undo (compensation) steps get rows after the workflow's own, newest step first, the order they run in.
   const undos = steps.map((s) => undoOf(s.id)).filter((id) => attempts.some((a) => a.step_id === id)).reverse()

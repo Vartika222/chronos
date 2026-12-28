@@ -34,7 +34,10 @@ export function demo(path: string, init?: RequestInit): unknown {
     throw new ApiError(501, 'This run is a recording, so it can’t be changed. Start one yourself to break it.')
   }
   const summaries: ExecutionSummary[] = [...sim.list(), ...rec.summaries]
-  if (p === 'workers') return [...sim.workers(), ...rec.workers.map((w) => ({ ...w, last_heartbeat: new Date().toISOString() }))]
+  if (p === 'workers') {
+    const live = sim.workers() // same names as the recorded ones, which they replace
+    return [...live, ...rec.workers.filter((w) => !live.some((l) => l.id === w.id)).map((w) => ({ ...w, last_heartbeat: new Date().toISOString() }))]
+  }
   if (p === 'executions/counts') {
     const since = Date.parse(q.get('since') ?? '') || 0
     const n: Record<string, number> = {}

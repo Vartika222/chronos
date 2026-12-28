@@ -241,6 +241,7 @@ export function FrontPage() {
     <div className="front">
       <section className="scrolly" ref={story.ref} aria-labelledby="h-hero">
         <div className="scrolly-pin">
+        <div className="ghost" aria-hidden="true">Chronos</div>
         <div className="scrolly-text">
         <div className="chapter chapter-hero">
           <h1 id="h-hero">{day.data && all.data ? headline(day.data, runningNow) : 'Reading the ledger…'}</h1>

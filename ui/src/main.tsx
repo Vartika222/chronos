@@ -1,4 +1,4 @@
-import '@fontsource-variable/fraunces/opsz.css'
+import '@fontsource/instrument-serif/latin-400-italic.css'
 import '@fontsource/dm-mono/latin-400.css'
 import '@fontsource-variable/geist/wght.css'
 import './styles.css'

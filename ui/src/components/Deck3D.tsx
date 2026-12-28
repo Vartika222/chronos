@@ -63,7 +63,7 @@ function Body({ w, h, look, portal, children }: {
   return (
     <group ref={group}>
       <RoundedBox args={[W, H, DEPTH]} radius={RADIUS} smoothness={6}>
-        <meshStandardMaterial color="#1d1d1f" roughness={0.38} />
+        <meshStandardMaterial color="#f2f2ef" roughness={0.36} />
       </RoundedBox>
       <mesh>
         <tubeGeometry args={[handle, 48, 0.045, 12, false]} />
@@ -84,7 +84,7 @@ function Body({ w, h, look, portal, children }: {
 }
 
 /**
- * The front page's recorder: the tape deck as one solid object (a dark satin body with a handle and feet,
+ * The front page's recorder: the tape deck as one solid object (a lit white body with a metal handle and feet,
  * the deck's own controls on its face). It turns toward whichever side of the story is speaking and leans toward the pointer.
  */
 export default function Deck3D({ id, drive, look }: { id: string; drive: number | null; look: RefObject<number> }) {
@@ -128,7 +128,7 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
         <Rig />
         <Environment resolution={256}>
           <Lightformer intensity={2.4} position={[0, 5, -6]} scale={[10, 6, 1]} />
-          <Lightformer intensity={3} position={[0, 3, 6]} scale={[10, 4, 1]} />
+          <Lightformer intensity={4.5} position={[0, 3, 6]} scale={[10, 4, 1]} />
           <Lightformer form="rect" intensity={4} position={[-5, 1.5, 1]} rotation-y={Math.PI / 2} scale={[12, 0.6, 1]} />
           <Lightformer form="rect" intensity={2} position={[5, 0, 2]} rotation-y={-Math.PI / 2} scale={[12, 1.4, 1]} />
         </Environment>

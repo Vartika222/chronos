@@ -4,7 +4,7 @@ import { api, type Attempt, type Execution, type HistoryEvent } from '../api'
 
 export const LIVE_VERSION = 2 // the recorded order runs are version 1
 
-export function StartRun({ label = 'Run one yourself' }: { label?: string }) {
+export function StartRun({ label = 'Run one yourself', quiet }: { label?: string; quiet?: boolean }) {
   const start = useMutation({
     mutationFn: () => api<{ id: string }>('/v1/executions', { method: 'POST' }),
     onSuccess: (r) => {
@@ -13,7 +13,7 @@ export function StartRun({ label = 'Run one yourself' }: { label?: string }) {
     },
   })
   return (
-    <button type="button" className="btn btn-primary" disabled={start.isPending} onClick={() => start.mutate()}>
+    <button type="button" className={quiet ? 'btn' : 'btn btn-primary'} disabled={start.isPending} onClick={() => start.mutate()}>
       {label}
     </button>
   )
@@ -70,7 +70,7 @@ export function LiveControls({ x, attempts, history }: { x: Execution; attempts:
             <button type="button" className="btn" disabled={act.isPending || shipped || failing || x.status !== 'RUNNING'} onClick={() => act.mutate('fail-shipping')}>Make shipping fail</button>
           </>
         ) : (
-          <StartRun label="Run another" />
+          <StartRun label="Run another" quiet={x.status !== 'COMPLETED'} /> /* a failed run already offers its retry as the primary */
         )}
         {act.error && <span className="action-error" role="alert">{act.error.message}</span>}
       </div>

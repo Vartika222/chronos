@@ -40,7 +40,7 @@ function StepNode({ data }: NodeProps<Node<StepData>>) {
       </div>
       {data.undo && (
         <div className="dag-node-undo">
-          <span aria-hidden="true">↺</span> undo <StatusMark status={data.undo} />
+          undo <StatusMark status={data.undo} />
         </div>
       )}
       {/* phase 5: timer steps show a countdown to fire_at here; signal-wait steps show the awaited signal */}
@@ -88,8 +88,8 @@ export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; st
         nodeTypes={nodeTypes}
         forceColorMode="dark"
         fitView
-        fitViewOptions={{ padding: 0.24, maxZoom: 1.1 }}
-        minZoom={0.4}
+        fitViewOptions={{ padding: 24, maxZoom: 1.1 }}
+        minZoom={0.2} // a phone still gets the whole graph, and can pinch into it
         maxZoom={1.6}
         nodesDraggable={false}
         nodesConnectable={false}

@@ -19,3 +19,10 @@ test('the recording answers every request the console makes, and refuses changes
   expect(() => demo(`/v1/executions/${failed[0].id}/retry`, { method: 'POST' })).toThrow('recording')
   expect(() => demo('/v1/executions/nope')).toThrow('Not in this demo')
 })
+
+test('a live run brings its workers without listing any twice', () => {
+  demo('/v1/executions', { method: 'POST' })
+  const ids = (demo('/v1/workers') as { id: string }[]).map((w) => w.id)
+  expect(ids).toContain('w1')
+  expect(new Set(ids).size).toBe(ids.length)
+})

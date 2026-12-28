@@ -13,10 +13,11 @@ export function useNow(ms = 1000) {
 export function duration(ms: number) {
   if (ms < 0) ms = 0
   if (ms < 1000) return `${Math.round(ms)} ms`
-  const s = ms / 1000
-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
+  if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`
+  const s = Math.round(ms / 1000) // rounded before splitting, so 60 s always carries into the minutes
+  if (s < 60) return `${s} s`
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m} m ${Math.round(s % 60)} s`
+  if (m < 60) return `${m} m ${s % 60} s`
   return `${Math.floor(m / 60)} h ${m % 60} m`
 }
 
