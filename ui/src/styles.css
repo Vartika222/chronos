@@ -1,5 +1,5 @@
 /* Chronos console: a black library with one cold spark (see ui/DESIGN.md).
-   Instrument Serif italic is the voice (every heading), DM Mono the interface, Geist the prose. */
+   Instrument Serif is the voice (headings upright, only the name Chronos in italic), DM Mono the interface, Geist the prose. */
 
 :root {
   --void: #000;
@@ -65,7 +65,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; word-spacing: 0.06em; } /* the tight t
 
 /* Page banner */
 .banner { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; padding: 32px 0 20px; }
-.banner h1 { font: italic 56px/1 var(--serif); letter-spacing: -0.03em; overflow-wrap: anywhere; }
+.banner h1 { font: 56px/1 var(--serif); letter-spacing: -0.03em; overflow-wrap: anywhere; }
 .banner-sub { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font: 13px/1.4 var(--mono); color: var(--muted); }
 .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 14px 0; border-block: 1px solid var(--rule); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0; font: 13px/1.4 var(--mono); }
@@ -177,7 +177,7 @@ tr[data-silent] td { color: var(--muted); }
 /* Sections */
 .section { margin-top: 72px; }
 .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 24px; margin-bottom: 18px; }
-.section h2, .band h2, .ledger h2 { font: italic 36px/1.1 var(--serif); letter-spacing: -0.01em; }
+.section h2, .band h2, .ledger h2 { font: 36px/1.1 var(--serif); letter-spacing: -0.01em; }
 .section-aside { font: 13px/1.4 var(--mono); }
 .label { margin: 18px 0 8px; font: 13px/1.4 var(--mono); letter-spacing: 0.015em; color: var(--muted); }
 .label:first-of-type { margin-top: 0; }
@@ -275,8 +275,8 @@ tr[data-silent] td { color: var(--muted); }
 .scrolly-text { position: relative; z-index: 1; display: grid; align-items: center; }
 .chapter { grid-area: 1 / 1; will-change: opacity, transform; }
 .chapter:not(.chapter-hero) { opacity: 0; pointer-events: none; }
-.chapter h1 { font: italic clamp(56px, 7.4vw, 96px)/0.95 var(--serif); letter-spacing: -0.04em; text-wrap: balance; max-width: 13ch; }
-.chapter h2 { font: italic clamp(48px, 5.6vw, 72px)/1 var(--serif); letter-spacing: -0.04em; text-wrap: balance; max-width: 12ch; }
+.chapter h1 { font: clamp(56px, 7.4vw, 96px)/0.95 var(--serif); letter-spacing: -0.04em; text-wrap: balance; max-width: 13ch; }
+.chapter h2 { font: clamp(48px, 5.6vw, 72px)/1 var(--serif); letter-spacing: -0.04em; text-wrap: balance; max-width: 12ch; }
 .chapter p { margin: 24px 0 0; max-width: 46ch; color: var(--ghost); }
 .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
 .hero-device { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; justify-items: start; }
