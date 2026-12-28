@@ -37,6 +37,16 @@ func scheduleActivity(tx *txn, x *execution, s *spec.Step) {
 	markReady(x, s.Queue)
 }
 
+// skipStep moves a PENDING step to SKIPPED: its branch wasn't taken (conditions.go).
+func skipStep(tx *txn, x *execution, s *spec.Step) {
+	tx.Queue(`UPDATE step_execution SET status = 'SKIPPED' WHERE execution_id = $1 AND step_id = $2`, x.id, s.ID)
+	x.steps[s.ID] = "SKIPPED"
+	x.event("STEP_SKIPPED", map[string]any{"step_id": s.ID})
+}
+
+// settled reports whether a step's status lets its dependents go ahead.
+func settled(status string) bool { return status == "COMPLETED" || status == "SKIPPED" }
+
 // scheduleCompensation adds s's compensation as a SCHEDULED step with a READY task on s's queue.
 func scheduleCompensation(tx *txn, x *execution, s *spec.Step) {
 	tx.Queue(`

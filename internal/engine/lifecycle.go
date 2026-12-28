@@ -36,11 +36,11 @@ func mayChange(x *execution, t *taskRow) error {
 	return fmt.Errorf("%w: execution is %s", ErrConflict, x.status)
 }
 
-// complete ends a RUNNING execution whose steps have all completed; their outputs are its output.
+// complete ends a RUNNING execution whose steps have all settled; the outputs of those that ran are its output.
 func complete(tx *txn, x *execution) {
 	tx.Queue(`
 		UPDATE workflow_execution SET status = $2,
-			output = (SELECT jsonb_object_agg(step_id, output) FROM step_execution WHERE execution_id = $1)
+			output = (SELECT jsonb_object_agg(step_id, output) FROM step_execution WHERE execution_id = $1 AND status = 'COMPLETED')
 		WHERE id = $1`, x.id, StatusCompleted)
 	tx.Queue(`UPDATE timer SET status = 'CANCELLED' WHERE execution_id = $1 AND status = 'PENDING'`, x.id) // the deadline timer, if any
 	x.event("WORKFLOW_"+string(StatusCompleted), nil)

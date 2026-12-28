@@ -2,11 +2,13 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -34,7 +36,18 @@ type Step struct {
 	DurationMS int64        `json:"duration_ms,omitempty"` // timer: how long to wait
 	Signal     string       `json:"signal,omitempty"`      // signal-wait: the signal name
 	Compensate string       `json:"compensate,omitempty"`  // activity: handler that undoes it if the workflow fails or times out
+	When       *Condition   `json:"when,omitempty"`        // run only if this holds; otherwise the step is SKIPPED
 	Provider   string       `json:"provider,omitempty"`    // activity: the external provider it calls (e.g. "anthropic"), for per-provider concurrency limits
+}
+
+// Condition compares one JSON value of the run with Value, once, when the step's dependencies have settled.
+// It is false if Step was skipped. An absent value is null. <, <=, > and >= are false unless both sides
+// have the same JSON type.
+type Condition struct {
+	Step  string          `json:"step,omitempty"` // one of the step's depends_on, whose output to look at; empty = the run's input
+	Path  string          `json:"path,omitempty"` // where in it, e.g. "order.total" or "items.0"; empty = all of it
+	Op    string          `json:"op,omitempty"`   // == (default), !=, <, <=, > or >=
+	Value json.RawMessage `json:"value"`
 }
 
 // CompensationSuffix marks a compensation's step id ("charge" + ":compensate"); ':' never appears in a step id.
@@ -113,6 +126,9 @@ func (w *Workflow) Validate() error {
 		if r := s.Retry; r != nil && (r.MaxAttempts < 1 || r.InitialIntervalMS < 0 || r.BackoffCoefficient < 1 || r.MaxIntervalMS < 0) {
 			return fmt.Errorf("step %q: invalid retry policy", s.ID)
 		}
+		if err := s.When.validate(s); err != nil {
+			return fmt.Errorf("step %q: when: %w", s.ID, err)
+		}
 		byID[s.ID] = s
 	}
 	for _, s := range w.Steps {
@@ -145,6 +161,20 @@ func (w *Workflow) Validate() error {
 		if err := visit(s.ID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (c *Condition) validate(s *Step) error {
+	switch {
+	case c == nil:
+		return nil
+	case c.Step != "" && !slices.Contains(s.DependsOn, c.Step):
+		return fmt.Errorf("step %q must be in depends_on", c.Step)
+	case !slices.Contains([]string{"", "==", "!=", "<", "<=", ">", ">="}, c.Op):
+		return fmt.Errorf("unknown op %q", c.Op)
+	case !json.Valid(c.Value):
+		return errors.New("value must be JSON")
 	}
 	return nil
 }

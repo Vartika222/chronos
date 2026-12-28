@@ -108,17 +108,17 @@ func (e *Engine) Retry(ctx context.Context, id string) (string, error) {
 		Timeout: time.Duration(timeout * float64(time.Second)), retryOf: id})
 }
 
-// advance starts every pending step whose dependencies have all completed, and completes the
-// workflow once every step has. Starting a step depends on its type: an activity becomes a READY
+// advance starts or skips every pending step whose dependencies have all settled (completed or been
+// skipped), and completes the workflow once every step has settled. Starting a step depends on its type: an activity becomes a READY
 // task, a timer becomes a STEP timer row, and a signal-wait step waits, taking a buffered signal
 // at once if one is there (which completes it, so advance goes round again for its dependents).
 func (e *Engine) advance(ctx context.Context, tx *txn, x *execution) error {
 	for {
-		done := 0
+		done, progressed := 0, false
 		var signalWaits []*spec.Step
 		for i := range x.wf.Steps {
 			s := &x.wf.Steps[i]
-			if x.steps[s.ID] == "COMPLETED" {
+			if settled(x.steps[s.ID]) {
 				done++
 				continue
 			}
@@ -127,9 +127,16 @@ func (e *Engine) advance(ctx context.Context, tx *txn, x *execution) error {
 			}
 			ready := true
 			for _, d := range s.DependsOn {
-				ready = ready && x.steps[d] == "COMPLETED"
+				ready = ready && settled(x.steps[d])
 			}
 			if !ready {
+				continue
+			}
+			if run, err := shouldRun(ctx, tx, x, s); err != nil {
+				return err
+			} else if !run {
+				skipStep(tx, x, s)
+				progressed = true
 				continue
 			}
 			switch s.Kind() {
@@ -146,7 +153,6 @@ func (e *Engine) advance(ctx context.Context, tx *txn, x *execution) error {
 				signalWaits = append(signalWaits, s)
 			}
 		}
-		progressed := false
 		for _, s := range signalWaits {
 			ok, err := e.deliverSignal(ctx, tx, x, s)
 			if err != nil {
@@ -155,7 +161,7 @@ func (e *Engine) advance(ctx context.Context, tx *txn, x *execution) error {
 			progressed = progressed || ok
 		}
 		if progressed {
-			continue // a buffered signal completed a step; its dependents may be ready now
+			continue // a step was skipped, or completed by a buffered signal; its dependents may be ready now
 		}
 		if done == len(x.wf.Steps) {
 			complete(tx, x)

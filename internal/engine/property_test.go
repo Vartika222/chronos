@@ -15,7 +15,7 @@ import (
 )
 
 // TestPropertyRandomWorkflowsKeepInvariants runs random DAGs against random worker behaviour
-// (complete, fail, fail permanently, vanish) and checks the engine's invariants at the end.
+// (complete, fail, fail permanently, vanish), some steps conditional, and checks the engine's invariants at the end.
 func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 	e, pool := newEngine(t)
 	ctx := context.Background()
@@ -27,6 +27,7 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 		n := rapid.IntRange(1, 7).Draw(rt, "steps")
 		wf := spec.Workflow{Name: name}
 		maxAttempts := map[string]int{}
+		runs := map[string]bool{} // which steps the branch rules let run: a dependency ran (or there is none) and the condition holds
 		for i := range n {
 			s := spec.Step{ID: fmt.Sprintf("s%d", i), Queue: name,
 				Retry: &spec.RetryPolicy{MaxAttempts: rapid.IntRange(1, 3).Draw(rt, "max"), BackoffCoefficient: 1,
@@ -38,12 +39,22 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 				}
 			}
 			maxAttempts[s.ID] = s.Retry.MaxAttempts
+			runs[s.ID] = len(s.DependsOn) == 0
+			for _, d := range s.DependsOn {
+				runs[s.ID] = runs[s.ID] || runs[d]
+			}
+			if rapid.IntRange(0, 2).Draw(rt, "conditional") == 0 { // on the input or a dependency's output: both are {"ok": true}
+				on := rapid.SampledFrom(append([]string{""}, s.DependsOn...)).Draw(rt, "on")
+				want := rapid.Bool().Draw(rt, "want")
+				s.When = &spec.Condition{Step: on, Path: "ok", Value: json.RawMessage(fmt.Sprint(want))}
+				runs[s.ID] = runs[s.ID] && want && (on == "" || runs[on])
+			}
 			wf.Steps = append(wf.Steps, s)
 		}
 		if _, err := e.RegisterWorkflow(ctx, wf); err != nil {
 			rt.Fatal(err)
 		}
-		id, err := e.StartExecution(ctx, engine.StartRequest{Workflow: name})
+		id, err := e.StartExecution(ctx, engine.StartRequest{Workflow: name, Input: json.RawMessage(`{"ok":true}`)})
 		if err != nil {
 			rt.Fatal(err)
 		}
@@ -93,24 +104,34 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 			rt.Fatalf("status %s, want %s", x.Status, want)
 		}
 
+		attempted := 0
+		for _, s := range x.Steps {
+			if s.Attempt > 0 {
+				attempted++
+			}
+			if !runs[s.StepID] && s.Attempt > 0 || x.Status == "COMPLETED" && s.Status != map[bool]string{true: "COMPLETED", false: "SKIPPED"}[runs[s.StepID]] {
+				rt.Fatalf("step %s is %s after %d attempts; should it run: %v", s.StepID, s.Status, s.Attempt, runs[s.StepID])
+			}
+		}
+
 		// History: gapless, starts once, ends once with the terminal event, deps complete before dependents are scheduled.
 		h := checkHistoryR(rt, e, id)
 		if h[0].Type != "WORKFLOW_STARTED" || h[len(h)-1].Type != "WORKFLOW_"+string(x.Status) {
 			rt.Fatalf("history runs %s .. %s", h[0].Type, h[len(h)-1].Type)
 		}
-		completedAt := map[string]int{}
+		settledAt := map[string]int{}
 		for i, ev := range h {
 			var d struct {
 				StepID string `json:"step_id"`
 			}
 			_ = json.Unmarshal(ev.Data, &d)
 			switch ev.Type {
-			case "STEP_COMPLETED":
-				completedAt[d.StepID] = i
+			case "STEP_COMPLETED", "STEP_SKIPPED":
+				settledAt[d.StepID] = i
 			case "STEP_SCHEDULED":
 				for _, dep := range wf.Step(d.StepID).DependsOn {
-					if _, ok := completedAt[dep]; !ok {
-						rt.Fatalf("%s scheduled before dependency %s completed", d.StepID, dep)
+					if _, ok := settledAt[dep]; !ok {
+						rt.Fatalf("%s scheduled before dependency %s settled", d.StepID, dep)
 					}
 				}
 			case "WORKFLOW_COMPLETED", "WORKFLOW_FAILED":
@@ -143,8 +164,8 @@ func TestPropertyRandomWorkflowsKeepInvariants(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			rt.Fatal(err)
 		}
-		if seen == 0 {
-			rt.Fatal("no attempts recorded")
+		if seen < attempted {
+			rt.Fatalf("%d steps have attempts recorded, want %d", seen, attempted)
 		}
 		var live int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM task WHERE execution_id = $1 AND status IN ('READY', 'LEASED')`, id).Scan(&live); err != nil {

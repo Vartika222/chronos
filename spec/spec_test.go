@@ -34,6 +34,11 @@ func TestValidate(t *testing.T) {
 		{"expiring signal ok", []Step{{ID: "a", Type: SignalWait, Signal: "s", TimeoutMS: 1000}}, ""},
 		{"negative signal timeout", []Step{{ID: "a", Type: SignalWait, Signal: "s", TimeoutMS: -1}}, "timeout_ms"},
 		{"priority overflow", []Step{{ID: "a", Queue: "q", Priority: 1 << 31}}, "priority"},
+		{"when ok", []Step{step("a"), {ID: "b", Queue: "q", DependsOn: []string{"a"}, When: &Condition{Step: "a", Path: "x.y", Op: ">=", Value: []byte("1")}}}, ""},
+		{"when on input ok", []Step{{ID: "a", Queue: "q", When: &Condition{Path: "vip", Value: []byte("true")}}}, ""},
+		{"when on a step it doesn't depend on", []Step{step("a"), {ID: "b", Queue: "q", When: &Condition{Step: "a", Value: []byte("1")}}}, "depends_on"},
+		{"when with a bad op", []Step{{ID: "a", Queue: "q", When: &Condition{Op: "~", Value: []byte("1")}}}, "unknown op"},
+		{"when without a value", []Step{{ID: "a", Queue: "q", When: &Condition{}}}, "value"},
 		{"empty", nil, "no steps"},
 	}
 	for _, c := range cases {
