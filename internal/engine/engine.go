@@ -45,6 +45,9 @@ type Engine struct {
 	// ArchiveAfter is how long after a run ends its rows leave the busy tables (archive.go). 0 = never. Set it before Run.
 	ArchiveAfter time.Duration
 
+	// DeleteAfter is how long an archived run is kept before it is deleted for good (retention.go). 0 = forever. Set it before Run.
+	DeleteAfter time.Duration
+
 	// Clock is the time every lease, backoff, timer and deadline is measured on. nil (the default)
 	// means Postgres now(), the one clock all servers share; tests set a fake one to jump time.
 	// Set it before Run or any other call.
@@ -97,24 +100,38 @@ func (e *Engine) now() any {
 	return e.Clock.Now()
 }
 
-// Run listens for task notifications, fires due timers, archives old runs and sweeps expired leases until ctx is done.
+// Run listens for task notifications and does the background work until ctx is done.
 func (e *Engine) Run(ctx context.Context) {
 	go e.listen(ctx)
 	go e.notifier(ctx)
-	go e.timerLoop(ctx)
-	go e.archiveLoop(ctx)
-	t := time.NewTicker(e.SweepInterval)
+	go e.every(ctx, e.TimerInterval, "fired timers", e.FireTimersOnce)
+	if e.ArchiveAfter > 0 {
+		go e.every(ctx, min(e.ArchiveAfter, 10*time.Second), "archived ended runs", e.ArchiveOnce)
+	}
+	if e.DeleteAfter > 0 {
+		go e.every(ctx, min(e.DeleteAfter, time.Minute), "deleted old runs", e.DeleteOnce)
+	}
+	e.every(ctx, e.SweepInterval, "reclaimed expired leases", func(ctx context.Context) (int, error) {
+		e.pruneSeen()
+		return e.SweepOnce(ctx)
+	})
+}
+
+// every runs pass at each interval until ctx is done; did says what it did, for the log. A pass that fails is
+// logged and tried again at the next tick.
+func (e *Engine) every(ctx context.Context, interval time.Duration, did string, pass func(context.Context) (int, error)) {
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			e.pruneSeen()
-			if n, err := e.SweepOnce(ctx); err != nil && ctx.Err() == nil {
-				e.log.Error("sweep", "err", err)
+			n, err := pass(ctx)
+			if err != nil && ctx.Err() == nil {
+				e.log.Error("background pass failed", "pass", did, "err", err)
 			} else if n > 0 {
-				e.log.Info("reclaimed expired leases", "count", n)
+				e.log.Info(did, "count", n)
 			}
 		}
 	}

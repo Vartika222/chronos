@@ -73,6 +73,7 @@ h1, h2, h3 { margin: 0; font-weight: 400; word-spacing: 0.06em; } /* the tight t
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pager { margin-top: 24px; }
 .action-error { font-size: 14px; }
 
 /* The public demo's live run: what is happening, and what to break */

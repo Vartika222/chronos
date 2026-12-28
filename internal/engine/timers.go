@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync/atomic"
-	"time"
 
 	"chronos/spec"
 
@@ -121,21 +120,4 @@ func expireSignalWait(ctx context.Context, tx *txn, x *execution, stepExecID int
 	msg := fmt.Sprintf("step %s: no %q signal within %d ms", s.ID, s.Signal, s.TimeoutMS)
 	failWaiting(tx, x, stepExecID, s, msg)
 	return end(ctx, tx, x, StatusFailed, msg)
-}
-
-func (e *Engine) timerLoop(ctx context.Context) {
-	t := time.NewTicker(e.TimerInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if n, err := e.FireTimersOnce(ctx); err != nil && ctx.Err() == nil {
-				e.log.Error("timers", "err", err)
-			} else if n > 0 {
-				e.log.Info("fired timers", "count", n)
-			}
-		}
-	}
 }

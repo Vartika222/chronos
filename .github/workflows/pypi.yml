@@ -1,0 +1,24 @@
+name: pypi
+# On a version tag: publish sdk/python to PyPI as chronos-sdk, without a stored token (trusted publishing).
+# Needs, once: on pypi.org, Account → Publishing → add a pending publisher with project chronos-sdk,
+# owner Vartika222, repository chronos, workflow pypi.yml, environment pypi.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # proves to PyPI which workflow this is
+    defaults: {run: {working-directory: sdk/python}}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: test "v$(uv version --short)" = "$GITHUB_REF_NAME" # the package's version is the tag's
+      - run: uv build
+      - run: uv publish --trusted-publishing always

@@ -57,8 +57,8 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 
 	// Starts with the methods that belong to no tenant.
 	tested := map[string]bool{
-		"RegisterWorkflow": true,                                                                 // creates in the caller's own namespace: TestTenantsMayShareNames
-		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, "ArchiveOnce": true, // TestBackgroundWorkCoversEveryTenant
+		"RegisterWorkflow": true,                                                                                     // creates in the caller's own namespace: TestTenantsMayShareNames
+		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, "ArchiveOnce": true, "DeleteOnce": true, // TestBackgroundWorkCoversEveryTenant
 		"Ping": true, "Authenticate": true,
 		"CreateKey": true, "RevokeKey": true, "SetQuota": true, // the operator's shell only
 	}
@@ -79,7 +79,8 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 		{"Attempts", false, func(ctx context.Context) (any, error) { return e.Attempts(ctx, run) }},
 		{"GetBlob", false, func(ctx context.Context) (any, error) { return e.GetBlob(ctx, ref.Blob) }},
 		{"Workers", true, func(ctx context.Context) (any, error) { return e.Workers(ctx) }},
-		{"ListExecutions", true, func(ctx context.Context) (any, error) { return e.ListExecutions(ctx, "", "", 10) }},
+		{"ListExecutions", true, func(ctx context.Context) (any, error) { return e.ListExecutions(ctx, "", "", "", 10) }},
+		{"ListExecutions", false, func(ctx context.Context) (any, error) { return e.ListExecutions(ctx, "", "", ended, 10) }},
 		{"CountExecutions", true, func(ctx context.Context) (any, error) { return e.CountExecutions(ctx, time.Time{}) }},
 		{"Heartbeat", false, func(ctx context.Context) (any, error) { return e.Heartbeat(ctx, a.ID, a.FencingToken) }},
 		{"SaveMemo", false, func(ctx context.Context) (any, error) {

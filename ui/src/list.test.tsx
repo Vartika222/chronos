@@ -37,3 +37,21 @@ test('clicking a row opens the execution without an overlay link', async () => {
   expect(location.hash).toBe(`#/executions/${id}`)
   expect(document.querySelector('.stretch')).toBeNull()
 })
+
+test('a full page links to the older one, which links back', async () => {
+  const page = Array.from({ length: 100 }, (_, i) => ({ id: `${String(i).padStart(8, '0')}${id.slice(8)}`, workflow: 'order', version: 1, status: 'COMPLETED', created_at: '2026-11-30T12:00:00Z', updated_at: '2026-11-30T12:00:05Z' }))
+  const asked: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    asked.push(url)
+    return new Response(JSON.stringify(page))
+  })
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ExecutionList status="FAILED" workflow="" before={id} />
+    </QueryClientProvider>,
+  )
+  const older = await screen.findByRole('link', { name: 'Older' })
+  expect(older.getAttribute('href')).toBe(`#/executions?status=FAILED&before=${page[99].id}`)
+  expect(screen.getByRole('link', { name: 'Newest' }).getAttribute('href')).toBe('#/executions?status=FAILED')
+  expect(asked[0]).toContain(`before=${id}`)
+})

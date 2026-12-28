@@ -1,0 +1,26 @@
+# Try Chronos with nothing but Docker: docker compose up --build
+# Then open http://localhost:8080/ui/ and kill a worker mid-run: docker compose kill worker-1
+# (For development, deploy/docker-compose.yml runs only Postgres.)
+name: chronos-quickstart
+services:
+  postgres:
+    image: postgres:17
+    environment: {POSTGRES_USER: chronos, POSTGRES_PASSWORD: chronos, POSTGRES_DB: chronos}
+    healthcheck: {test: [CMD, pg_isready, -U, chronos, -h, 127.0.0.1], interval: 1s, retries: 60}
+  server:
+    build: {context: ., target: server}
+    environment: {DATABASE_URL: "postgres://chronos:chronos@postgres:5432/chronos?sslmode=disable"}
+    ports: ["127.0.0.1:${PORT:-8080}:8080"] # no API key is set, so this machine only
+    depends_on: {postgres: {condition: service_healthy}}
+  worker-1: &worker
+    build: {context: ., target: example}
+    command: [-url, "http://server:8080", -worker, worker-1]
+    depends_on: [server]
+  worker-2:
+    <<: *worker
+    command: [-url, "http://server:8080", -worker, worker-2]
+  orders: # starts 20 orders, then exits
+    build: {context: ., target: example}
+    command: [-url, "http://server:8080", -start, "20"]
+    restart: on-failure # until the server answers
+    depends_on: [server]

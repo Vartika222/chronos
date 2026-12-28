@@ -46,6 +46,7 @@ export function demo(path: string, init?: RequestInit): unknown {
   }
   if (p === 'executions')
     return summaries
+      .slice(summaries.findIndex((s) => s.id === q.get('before')) + 1)
       .filter((s) => (!q.get('status') || s.status === q.get('status')) && (!q.get('workflow') || s.workflow === q.get('workflow')))
       .slice(0, Number(q.get('limit')) || 100)
   const definition = p.slice('workflows/'.length)

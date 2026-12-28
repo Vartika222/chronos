@@ -21,5 +21,5 @@ A five-step run leaves about 28 rows in the tables that every claim and report w
 - SQL written against `step_execution`, `task`, `attempt` or `history_event` sees only recent runs. `cmd/chaos` turns archiving off for this reason.
 - What an archived task and timer row held beyond the history (queue, priority, exact due time) is gone.
 - A server from before this version shows an archived run without steps. During a rolling upgrade, set `CHRONOS_ARCHIVE_AFTER=0` until every server is new.
-- Nothing is ever deleted for good: `workflow_execution`, `run_archive` and `idempotency_record` still grow.
+- `workflow_execution`, `run_archive` and `idempotency_record` still grow, unless `CHRONOS_DELETE_AFTER` is set (since v1.0): it deletes a run and everything about it that long after it was archived.
 - An id tells when its run was created. Ids made in the same minute start alike, so the console shows the last 8 characters.

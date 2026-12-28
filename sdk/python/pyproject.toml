@@ -1,9 +1,18 @@
 [project]
 name = "chronos-sdk"
-version = "0.1.0"
+version = "1.1.0" # the release tag it ships with
 description = "Python client and worker SDK for Chronos, a durable workflow engine on Postgres"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
+keywords = ["workflow", "durable-execution", "postgres", "ai-agents"]
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: OS Independent"]
 dependencies = []
+
+[project.urls]
+Documentation = "https://vartika222.github.io/chronos/"
+Source = "https://github.com/Vartika222/chronos"
 
 [dependency-groups]
 dev = ["pytest>=8"]

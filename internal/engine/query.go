@@ -150,15 +150,21 @@ type ExecutionSummary struct {
 	CostUSD   float64   `json:"cost_usd"` // what its saved calls cost
 }
 
-// ListExecutions returns the newest executions first. Empty status or workflow means any.
-// shortcut: no cursor pagination, only a limit; add a created_at cursor when lists outgrow one page.
-func (e *Engine) ListExecutions(ctx context.Context, status, workflow string, limit int) ([]ExecutionSummary, error) {
+// ListExecutions returns the newest executions first. Empty status or workflow means any. before, if set, is
+// the last run of the previous page: the list goes on from there (ErrNotFound if that run is gone).
+func (e *Engine) ListExecutions(ctx context.Context, status, workflow, before string, limit int) ([]ExecutionSummary, error) {
+	if before != "" {
+		if err := e.visibleRun(ctx, before); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := e.pool.Query(ctx, `
 		SELECT id, def_name, def_version, status, coalesce(error, ''), created_at, updated_at, coalesce(retry_of::text, ''),
 		       coalesce((SELECT sum(m.cost_usd) FROM step_memo m WHERE m.execution_id = workflow_execution.id), 0)::float8
 		FROM workflow_execution
 		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR def_name = $2) AND namespace = $4
-		ORDER BY created_at DESC, id LIMIT $3`, status, workflow, limit, namespaceOf(ctx))
+		  AND ($5 = '' OR (created_at, id) < (SELECT b.created_at, b.id FROM workflow_execution b WHERE b.id = nullif($5, '')::uuid))
+		ORDER BY created_at DESC, id DESC LIMIT $3`, status, workflow, limit, namespaceOf(ctx), before)
 	if err != nil {
 		return nil, err
 	}

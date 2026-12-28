@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 
 // Hash routes keep the embedded file server trivial (no SPA fallback):
-// #/ (front page), #/executions?status=&workflow=, #/executions/<id>, #/workers.
+// #/ (front page), #/executions?status=&workflow=&before=<last id of the page before>, #/executions/<id>, #/workers.
 export type Route =
   | { page: 'front' }
-  | { page: 'list'; status: string; workflow: string }
+  | { page: 'list'; status: string; workflow: string; before: string }
   | { page: 'execution'; id: string }
   | { page: 'workers' }
 
@@ -15,13 +15,14 @@ export function parse(hash: string): Route {
   if (path === '/workers') return { page: 'workers' }
   if (path !== '/executions') return { page: 'front' }
   const q = new URLSearchParams(query)
-  return { page: 'list', status: q.get('status') ?? '', workflow: q.get('workflow') ?? '' }
+  return { page: 'list', status: q.get('status') ?? '', workflow: q.get('workflow') ?? '', before: q.get('before') ?? '' }
 }
 
-export function listHref(status: string, workflow: string) {
+export function listHref(status: string, workflow: string, before = '') {
   const q = new URLSearchParams()
   if (status) q.set('status', status)
   if (workflow) q.set('workflow', workflow)
+  if (before) q.set('before', before)
   return `#/executions${q.size ? `?${q}` : ''}`
 }
 

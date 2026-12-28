@@ -127,13 +127,15 @@ export const cancellable = (s?: string) => s === 'RUNNING'
 /** A run that ended without completing can be retried: a new run of the same version and input. */
 export const retryable = (s?: string) => !!s && isTerminal(s) && s !== 'COMPLETED'
 
-export function useExecutions(status: string, workflow: string, limit?: number) {
+/** Newest first; before (an id) gives the page after the one that run ended. */
+export function useExecutions(status: string, workflow: string, limit?: number, before = '') {
   const q = new URLSearchParams()
   if (status) q.set('status', status)
   if (workflow) q.set('workflow', workflow)
   if (limit) q.set('limit', String(limit))
+  if (before) q.set('before', before)
   return useQuery({
-    queryKey: ['executions', status, workflow, limit],
+    queryKey: ['executions', status, workflow, limit, before],
     queryFn: () => api<ExecutionSummary[]>(`/v1/executions?${q}`),
     refetchInterval: LIVE_MS,
   })

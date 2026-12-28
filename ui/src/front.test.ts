@@ -21,7 +21,7 @@ test('the lede states the day in a sentence', () => {
 test('routes: front page at #/, list with filters at #/executions', () => {
   expect(parse('#/')).toEqual({ page: 'front' })
   expect(parse('')).toEqual({ page: 'front' })
-  expect(parse(listHref('FAILED', 'order'))).toEqual({ page: 'list', status: 'FAILED', workflow: 'order' })
+  expect(parse(listHref('FAILED', 'order'))).toEqual({ page: 'list', status: 'FAILED', workflow: 'order', before: '' })
   expect(parse('#/executions/18fd42e5-a02f-4d9d-9e44-f5fa0b8fd2f4')).toEqual({ page: 'execution', id: '18fd42e5-a02f-4d9d-9e44-f5fa0b8fd2f4' })
 })
 

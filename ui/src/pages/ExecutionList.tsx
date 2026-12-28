@@ -6,8 +6,10 @@ import { listHref } from '../route'
 import { EXEC_FILTERS, statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
 
-export function ExecutionList({ status, workflow }: { status: string; workflow: string }) {
-  const { data, error, isPending } = useExecutions(status, workflow)
+const PAGE = 100
+
+export function ExecutionList({ status, workflow, before = '' }: { status: string; workflow: string; before?: string }) {
+  const { data, error, isPending } = useExecutions(status, workflow, PAGE, before)
   const now = useNow()
   const [draft, setDraft] = useState(workflow)
   useEffect(() => setDraft(workflow), [workflow])
@@ -22,7 +24,7 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
 
   return (
     <>
-      <Banner title="Executions" sub={`${data?.length === 100 ? 'Newest 100' : `${data?.length ?? '…'} shown`}, newest first · refreshed every ${DEMO ? 'half second' : '2 s'}`}>
+      <Banner title="Executions" sub={`${data?.length ?? '…'} ${before ? 'older ones' : 'shown'}, newest first · refreshed every ${DEMO ? 'half second' : '2 s'}`}>
         {DEMO && <StartRun label="Run a workflow" />}
       </Banner>
 
@@ -85,10 +87,12 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
             {data?.length === 0 && (
               <tr>
                 <td colSpan={7} className="empty">
-                  {status || workflow ? 'No executions match these filters.' : 'No executions yet.'}
-                  <span className="hint">
-                    Start some with <code>go run ./examples/order -start 5</code>
-                  </span>
+                  {before ? 'Nothing older.' : status || workflow ? 'No executions match these filters.' : 'No executions yet.'}
+                  {!before && (
+                    <span className="hint">
+                      Start some with <code>go run ./examples/order -start 5</code>
+                    </span>
+                  )}
                 </td>
               </tr>
             )}
@@ -126,6 +130,13 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
           </tbody>
         </table>
       </div>
+
+      {(before || data?.length === PAGE) && (
+        <nav className="actions pager" aria-label="Pages">
+          {before && <a className="btn" href={listHref(status, workflow)}>Newest</a>}
+          {data?.length === PAGE && <a className="btn" href={listHref(status, workflow, data[PAGE - 1].id)}>Older</a>}
+        </nav>
+      )}
     </>
   )
 }

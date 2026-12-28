@@ -43,7 +43,7 @@ export function App() {
         ) : route.page === 'front' ? (
           <FrontPage />
         ) : (
-          <ExecutionList status={route.status} workflow={route.workflow} />
+          <ExecutionList status={route.status} workflow={route.workflow} before={route.before} />
         )}
       </main>
     </div>

@@ -118,8 +118,14 @@ func run(log *slog.Logger) error {
 	if e.ProviderLimits, err = providerLimits(os.Getenv("CHRONOS_PROVIDER_LIMITS")); err != nil {
 		return err
 	}
-	if e.ArchiveAfter, err = archiveAfter(os.Getenv("CHRONOS_ARCHIVE_AFTER")); err != nil {
+	if e.ArchiveAfter, err = durationEnv("CHRONOS_ARCHIVE_AFTER", time.Hour); err != nil {
 		return err
+	}
+	if e.DeleteAfter, err = durationEnv("CHRONOS_DELETE_AFTER", 0); err != nil {
+		return err
+	}
+	if e.DeleteAfter > 0 && e.ArchiveAfter == 0 {
+		return errors.New("CHRONOS_DELETE_AFTER deletes archived runs, but CHRONOS_ARCHIVE_AFTER=0 archives none")
 	}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
 		tp, err := tracing(ctx)
@@ -162,14 +168,15 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// archiveAfter reads CHRONOS_ARCHIVE_AFTER: a duration like 24h, or 0 to never archive. Unset means an hour.
-func archiveAfter(s string) (time.Duration, error) {
+// durationEnv reads a variable holding a duration like 24h, or 0 for never.
+func durationEnv(name string, unset time.Duration) (time.Duration, error) {
+	s := os.Getenv(name)
 	if s == "" {
-		return time.Hour, nil
+		return unset, nil
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil || d < 0 {
-		return 0, fmt.Errorf("CHRONOS_ARCHIVE_AFTER: want a duration like 24h, or 0 for never, not %q", s)
+		return 0, fmt.Errorf("%s: want a duration like 24h, or 0 for never, not %q", name, s)
 	}
 	return d, nil
 }

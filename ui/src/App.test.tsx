@@ -27,5 +27,5 @@ test('a 401 asks for the API key, stores it, and sends it as a bearer token', as
   fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
   expect(localStorage.getItem('chronos.apiKey')).toBe('s3cret')
   await screen.findByText('No executions yet.')
-  await waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/v1/executions?', expect.anything()))
+  await waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/v1/executions?limit=100', expect.anything()))
 })

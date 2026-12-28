@@ -139,7 +139,8 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listExecutions serves ?status=&workflow=&limit= (limit 1-500, default 100), newest first.
+// listExecutions serves ?status=&workflow=&limit=&before= (limit 1-500, default 100), newest first. before is the
+// last id of the previous page.
 func (s *server) listExecutions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 100
@@ -151,7 +152,12 @@ func (s *server) listExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	xs, err := s.e.ListExecutions(r.Context(), q.Get("status"), q.Get("workflow"), limit)
+	before := q.Get("before")
+	if before != "" && !uuidRe.MatchString(before) {
+		s.reply(w, r, nil, fmt.Errorf("%w: before must be an execution id", engine.ErrInvalid))
+		return
+	}
+	xs, err := s.e.ListExecutions(r.Context(), q.Get("status"), q.Get("workflow"), before, limit)
 	s.reply(w, r, xs, err)
 }
 

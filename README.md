@@ -43,6 +43,22 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 
 ## Run it
 
+With only Docker, from a clone:
+
+```bash
+docker compose up --build
+```
+
+That starts Postgres, a server, two workers and 20 orders. Open [localhost:8080/ui/](http://localhost:8080/ui/), then break it:
+
+```bash
+docker compose kill worker-1
+```
+
+Its unfinished steps move to the other worker within 30 seconds. `docker compose down -v` removes everything.
+
+To work on Chronos itself, run the server and workers with Go:
+
 ```bash
 docker compose -f deploy/docker-compose.yml up -d
 export DATABASE_URL=postgres://chronos:chronos@localhost:5432/chronos?sslmode=disable
@@ -65,7 +81,7 @@ go run ./cmd/chronos-server quota acme 1000        # at most 1,000 open runs; mo
 go run ./cmd/chronos-server key revoke <key id>
 ```
 
-**Old runs.** An hour after a run ends, its steps, attempts and history move into one archive row, which keeps the busy tables small. It costs some throughput while it runs. The API and console show it as before. `CHRONOS_ARCHIVE_AFTER=24h` changes the wait, `0` turns it off ([ADR 0009](docs/adr/0009-archive-ended-runs-by-moving-them.md)).
+**Old runs.** An hour after a run ends, its steps, attempts and history move into one archive row, which keeps the busy tables small. It costs some throughput while it runs. The API and console show it as before. `CHRONOS_ARCHIVE_AFTER=24h` changes the wait, `0` turns it off ([ADR 0009](docs/adr/0009-archive-ended-runs-by-moving-them.md)). Archived runs are kept forever unless you set `CHRONOS_DELETE_AFTER=720h`: each is then deleted for good that long after it was archived, with its saved calls, large outputs and idempotency keys, and drops out of the all-time counts.
 
 `GET /healthz` says the process is alive; `GET /readyz` says it can reach Postgres.
 
@@ -79,7 +95,7 @@ go run ./cmd/chronos-server
 ```
 
 - **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. The deck is a solid 3D object with its controls on the face. Scrolling pins it, carries it to the centre for a beat and then to the left, with the passages on the right, and scrubs the tape while four short passages explain how Chronos records (still, stacked text on narrow screens or with reduced motion). Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
-- **Executions:** newest first, filter by status and workflow, refreshed every 2 s. Each row also shows what the run's LLM calls cost, and marks runs that are retries.
+- **Executions:** newest first, filter by status and workflow, 100 to a page, refreshed every 2 s. Each row also shows what the run's LLM calls cost, and marks runs that are retries.
 - **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), LLM cost per step and model, the raw history events, input and output, a two-step Cancel, and Retry for a run that ended without completing.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
 
@@ -92,7 +108,7 @@ npm --prefix ui run dev     # http://localhost:5173/ui/
 npm --prefix ui test        # Vitest component tests
 ```
 
-The console reads `GET /v1/executions?status=&workflow=&limit=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints, and sends `POST /v1/executions/{id}/retry`. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
+The console reads `GET /v1/executions?status=&workflow=&limit=&before=`, `GET /v1/executions/counts?since=` and `GET /v1/executions/{id}/attempts` in addition to the SDK's endpoints, and sends `POST /v1/executions/{id}/retry`. Its look follows [ui/DESIGN.md](ui/DESIGN.md).
 
 **Retry** starts a new run of the same workflow version with the same input and timeout; the new run's `retry_of` names the old one, and the old one's `retried_by` names the new one. A run is retried at most once: retrying it again returns the same new run. Running and completed runs answer 409. Signals are not carried over, so a retried run waits for its own approvals.
 
@@ -162,7 +178,8 @@ SIM=2 chaos/machines.sh
 | `ui` | Web console (React, TanStack Query, React Flow), embedded into `chronos-server` |
 | `examples/order` | 5-step order workflow with a parallel branch |
 | `examples/payment` | Demo payment provider: charges and refunds keyed by idempotency key |
-| `deploy` | Docker Compose: Postgres, plus Prometheus, Grafana and Jaeger under the `observability` profile; `helm/chronos`, the Helm chart; `kind`, the local cluster and its experiments |
+| `compose.yml` | The Docker-only quickstart above |
+| `deploy` | Docker Compose for development: Postgres, plus Prometheus, Grafana and Jaeger under the `observability` profile; `helm/chronos`, the Helm chart; `kind`, the local cluster and its experiments |
 | `docs` | Design doc, build plan, ADRs, benchmarks |
 
 ## Step types

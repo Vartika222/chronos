@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -87,24 +86,4 @@ func fromArchive[T any](ctx context.Context, e *Engine, id, column string, rows 
 		err = nil
 	}
 	return rows, err
-}
-
-func (e *Engine) archiveLoop(ctx context.Context) {
-	if e.ArchiveAfter <= 0 {
-		return
-	}
-	t := time.NewTicker(min(e.ArchiveAfter, 10*time.Second))
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if n, err := e.ArchiveOnce(ctx); err != nil && ctx.Err() == nil {
-				e.log.Error("archive", "err", err)
-			} else if n > 0 {
-				e.log.Info("archived ended runs", "count", n)
-			}
-		}
-	}
 }
