@@ -2,7 +2,7 @@
 
 A small durable-execution engine on one Postgres database. Define a workflow as a DAG of steps; workers on any machine run the steps; servers and workers can die at any time and the workflow still finishes.
 
-**[Try the demo](https://vartika222.github.io/chronos/demo/)** (start an order, kill its worker, watch another finish it) · [Docs](https://vartika222.github.io/chronos/) · [Download](https://github.com/Vartika222/chronos/releases/latest)
+**[Try the demo](https://vartika222.github.io/chronos/demo/)** (kill a worker mid-order and watch another finish it, approve a refund, start a schedule) · [Docs](https://vartika222.github.io/chronos/) · [Download](https://github.com/Vartika222/chronos/releases/latest)
 
 [![The Chronos console: failures in the last day, and a tape deck replaying a run](docs/console.jpg)](https://vartika222.github.io/chronos/demo/)
 

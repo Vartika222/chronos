@@ -299,7 +299,7 @@ export function FrontPage() {
             ))}
           </ul>
           {runningNow > (running.data?.length ?? 0) && <a className="link" href={listHref('RUNNING', '')}>All {num(runningNow)} running</a>}
-          {DEMO && <div className="actions"><StartRun label="Run a workflow" /></div>}
+          {DEMO && <div className="actions"><StartRun label="Run an order" /><StartRun workflow="refund" label="Run a refund" quiet /></div>}
         </section>
 
         <section aria-labelledby="h-failures">

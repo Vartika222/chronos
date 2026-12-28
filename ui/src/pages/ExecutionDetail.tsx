@@ -4,7 +4,7 @@ import { AttemptTimeline } from '../components/AttemptTimeline'
 import { Banner, ErrorNote, Json, Section, StatusMark, shortId, usd } from '../components/common'
 import { DagView } from '../components/DagView'
 import { HistoryLog } from '../components/HistoryLog'
-import { LIVE_VERSION, LiveControls } from '../components/LiveRun'
+import { isLive, LiveControls } from '../components/LiveRun'
 import { TapeDeck } from '../components/TapeDeck'
 import { statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
@@ -68,7 +68,7 @@ export function ExecutionDetail({ id }: { id: string }) {
         </dl>
       </div>
 
-      {DEMO && x.workflow === 'order' && x.version === LIVE_VERSION && (
+      {DEMO && isLive(x) && (
         <LiveControls key={x.id} x={x} attempts={attempts.data ?? []} history={history.data ?? []} />
       )}
       {x.status === 'COMPENSATING' && (

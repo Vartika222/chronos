@@ -2,11 +2,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, type Attempt, type Execution, type HistoryEvent } from '../api'
 
-export const LIVE_VERSION = 2 // the recorded order runs are version 1
+/** A run made in this browser, not a recorded one: the recorded orders are version 1, and no refund is recorded. */
+export const isLive = (x: Execution) => x.workflow === 'refund' || (x.workflow === 'order' && x.version === 2)
 
-export function StartRun({ label = 'Run one yourself', quiet }: { label?: string; quiet?: boolean }) {
+/** Starts an order, or a refund: $500 needs an approval, $20 doesn't. */
+export function StartRun({ label = 'Run one yourself', quiet, workflow = 'order', total = 500 }: { label?: string; quiet?: boolean; workflow?: 'order' | 'refund'; total?: number }) {
   const start = useMutation({
-    mutationFn: () => api<{ id: string }>('/v1/executions', { method: 'POST' }),
+    mutationFn: () => api<{ id: string }>(`/v1/workflows/${workflow}/executions`, { method: 'POST', body: JSON.stringify(workflow === 'refund' ? { input: { total } } : {}) }),
     onSuccess: (r) => {
       location.hash = `#/executions/${r.id}`
       scrollTo({ top: 0 })
@@ -23,6 +25,13 @@ export function StartRun({ label = 'Run one yourself', quiet }: { label?: string
 export function story(x: Execution, attempts: Attempt[], history: HistoryEvent[]): string {
   const expired = attempts.filter((a) => a.result === 'LEASE_EXPIRED')
   const lost = expired.at(-1)
+  const refund = x.workflow === 'refund'
+  if (refund && !lost) {
+    const { total } = x.input as { total: number }
+    if (x.status === 'COMPLETED') return total > 100 ? 'You approved it, so it was paid. The automatic branch was skipped.' : 'Paid automatically. The approval branch was skipped, because $100 or less needs no approval.'
+    if (x.steps.some((s) => s.status === 'WAITING')) return `$${total} is over the $100 limit, so the run waits for a person. That’s you.`
+    if (x.status === 'RUNNING' && !attempts.some((a) => a.result === 'FAILED')) return `A $${total} refund. Over $100 it needs an approval, otherwise it is paid automatically.`
+  }
   const calls = attempts.filter((a) => a.step_id === 'charge').length
   switch (x.status) {
     case 'COMPLETED':
@@ -40,7 +49,7 @@ export function story(x: Execution, attempts: Attempt[], history: HistoryEvent[]
   const last = history.at(-1)
   if (last?.type === 'LEASE_EXPIRED') return `The lease on ${last.data?.step_id} ran out, so another worker is taking the step over.`
   if (last?.type === 'ATTEMPT_FAILED') return `Attempt ${last.data?.attempt} at ${last.data?.step_id} failed. It is retried after a pause.`
-  return 'An order is being processed by three workers. Break something while it runs.'
+  return refund ? 'The refund is moving again, on another worker.' : 'An order is being processed by three workers. Break something while it runs.'
 }
 
 export function LiveControls({ x, attempts, history }: { x: Execution; attempts: Attempt[]; history: HistoryEvent[] }) {
@@ -53,6 +62,9 @@ export function LiveControls({ x, attempts, history }: { x: Execution; attempts:
   const shipped = x.steps.some((s) => s.step_id === 'ship' && s.status === 'COMPLETED')
   // The kill is only visible as silence until the lease runs out, so say it until the next event is written.
   const waiting = going && act.isSuccess && act.variables === 'kill-worker' && !history.some((e) => e.type === 'LEASE_EXPIRED' && Date.parse(e.at) > act.submittedAt)
+  const approval = x.steps.some((s) => s.status === 'WAITING')
+  const refund = x.workflow === 'refund'
+  const other = (x.input as { total?: number } | null)?.total === 500 ? 20 : 500
   const failing = act.isSuccess && act.variables === 'fail-shipping'
   return (
     <section className="live-run" aria-label="Live run">
@@ -66,11 +78,15 @@ export function LiveControls({ x, attempts, history }: { x: Execution; attempts:
       <div className="actions">
         {going ? (
           <>
-            <button type="button" className="btn btn-primary" disabled={act.isPending || waiting} onClick={() => act.mutate('kill-worker')}>Kill a worker</button>
-            <button type="button" className="btn" disabled={act.isPending || shipped || failing || x.status !== 'RUNNING'} onClick={() => act.mutate('fail-shipping')}>Make shipping fail</button>
+            {refund && <button type="button" className="btn btn-primary" disabled={act.isPending || !approval} onClick={() => act.mutate('signals')}>Approve</button>}
+            <button type="button" className={refund ? 'btn' : 'btn btn-primary'} disabled={act.isPending || waiting || approval} onClick={() => act.mutate('kill-worker')}>Kill a worker</button>
+            {!refund && <button type="button" className="btn" disabled={act.isPending || shipped || failing || x.status !== 'RUNNING'} onClick={() => act.mutate('fail-shipping')}>Make shipping fail</button>}
           </>
         ) : (
-          <StartRun label="Run another" quiet={x.status !== 'COMPLETED'} /> /* a failed run already offers its retry as the primary */
+          <> {/* a failed run already offers its retry as the primary */}
+            <StartRun workflow={refund ? 'refund' : 'order'} total={other} label={refund ? `Refund $${other} instead` : 'Run another'} quiet={x.status !== 'COMPLETED'} />
+            <StartRun workflow={refund ? 'order' : 'refund'} label={refund ? 'Run an order' : 'Try if/else'} quiet />
+          </>
         )}
         {act.error && <span className="action-error" role="alert">{act.error.message}</span>}
       </div>

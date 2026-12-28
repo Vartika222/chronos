@@ -20,6 +20,8 @@ export function replayAt(json: string, now: number): Recording {
 
 const rec = replayAt(raw, Date.now())
 const sim = createSim()
+sim.advanceTo(Date.now())
+sim.putSchedule('morning-order', { workflow: 'order', cron: '0 9 * * *', input: { order: 1 } })
 
 export function demo(path: string, init?: RequestInit): unknown {
   sim.advanceTo(Date.now())
@@ -29,11 +31,14 @@ export function demo(path: string, init?: RequestInit): unknown {
   const [kind, id, part] = p.split('/')
   const live = kind === 'executions' ? sim.get(id) : undefined
   if (init?.method) {
-    if (p === 'executions') return { id: sim.start() }
+    const body = init.body ? JSON.parse(String(init.body)) : {}
+    if (kind === 'workflows' && part === 'executions') return { id: sim.start(id, body.input) }
+    if (kind === 'schedules') return init.method === 'PUT' ? sim.putSchedule(id, body) : (sim.deleteSchedule(id), { ok: true })
     if (live) return sim.act(id, part)
     throw new ApiError(501, 'This run is a recording, so it can’t be changed. Start one yourself to break it.')
   }
   const summaries: ExecutionSummary[] = [...sim.list(), ...rec.summaries]
+  if (p === 'schedules') return sim.schedules()
   if (p === 'workers') {
     const live = sim.workers() // same names as the recorded ones, which they replace
     return [...live, ...rec.workers.filter((w) => !live.some((l) => l.id === w.id)).map((w) => ({ ...w, last_heartbeat: new Date().toISOString() }))]

@@ -25,7 +25,7 @@ export function ExecutionList({ status, workflow, before = '' }: { status: strin
   return (
     <>
       <Banner title="Executions" sub={`${data?.length ?? '…'} ${before ? 'older ones' : 'shown'}, newest first · refreshed every ${DEMO ? 'half second' : '2 s'}`}>
-        {DEMO && <StartRun label="Run a workflow" />}
+        {DEMO && <div className="actions"><StartRun label="Run an order" /><StartRun workflow="refund" label="Run a refund" quiet /></div>}
       </Banner>
 
       <form

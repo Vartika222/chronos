@@ -21,7 +21,7 @@ test('the recording answers every request the console makes, and refuses changes
 })
 
 test('a live run brings its workers without listing any twice', () => {
-  demo('/v1/executions', { method: 'POST' })
+  demo('/v1/workflows/order/executions', { method: 'POST' })
   const ids = (demo('/v1/workers') as { id: string }[]).map((w) => w.id)
   expect(ids).toContain('w1')
   expect(new Set(ids).size).toBe(ids.length)

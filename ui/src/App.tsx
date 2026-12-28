@@ -25,7 +25,7 @@ export function App() {
         <div className="masthead-links">
           <a href="#/" aria-current={route.page === 'front' ? 'page' : undefined}>Overview</a>
           <a href="#/executions" aria-current={route.page === 'list' || route.page === 'execution' ? 'page' : undefined}>Executions</a>
-          {!DEMO && <a href="#/schedules" aria-current={route.page === 'schedules' ? 'page' : undefined}>Schedules</a>}
+          <a href="#/schedules" aria-current={route.page === 'schedules' ? 'page' : undefined}>Schedules</a>
           <a href="#/workers" aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</a>
           {DEMO && <a href="https://vartika222.github.io/chronos/">Docs</a>}
           {apiKey.get() && (

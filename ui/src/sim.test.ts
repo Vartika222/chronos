@@ -64,3 +64,38 @@ test('with every worker dead a run waits for one to come back', () => {
   const r = play((sim, id) => { sim.act(id, 'kill-worker'); return ++kills === 40 })
   expect(['COMPLETED', 'FAILED', 'COMPENSATION_FAILED']).toContain(r.execution.status)
 })
+
+test('if/else: a large refund waits for its approval, a small one skips it', () => {
+  const run = (total: number, approve: boolean) => {
+    const sim = createSim(() => 0.5)
+    sim.advanceTo(T0)
+    const id = sim.start('refund', { total })
+    sim.advanceTo(T0 + 30_000)
+    if (approve) {
+      expect(sim.get(id)!.execution.status).toBe('RUNNING')
+      sim.act(id, 'signals')
+      sim.advanceTo(T0 + 60_000)
+    }
+    const r = sim.get(id)!
+    expect(stateAt(tape(r.history, r.attempts), Infinity).workflow).toBe('COMPLETED')
+    return Object.fromEntries(r.execution.steps.map((s) => [s.step_id, s.status]))
+  }
+  expect(run(500, true)).toEqual({ price: 'COMPLETED', approve: 'COMPLETED', record: 'COMPLETED', auto: 'SKIPPED', pay: 'COMPLETED' })
+  expect(run(20, false)).toEqual({ price: 'COMPLETED', approve: 'SKIPPED', record: 'SKIPPED', auto: 'COMPLETED', pay: 'COMPLETED' })
+})
+
+test('a schedule starts one run per minute, one for all the minutes a tab slept through, and none once deleted', () => {
+  const sim = createSim(() => 0.5)
+  sim.advanceTo(T0 + 1000)
+  sim.putSchedule('s', { workflow: 'refund', cron: '* * * * *', input: { total: 20 } })
+  sim.advanceTo(T0 + 59_000)
+  expect(sim.list()).toHaveLength(0)
+  sim.advanceTo(T0 + 60_000)
+  expect(sim.list()).toHaveLength(1)
+  sim.advanceTo(T0 + 10 * 60_000 + 1000)
+  expect(sim.list()).toHaveLength(2)
+  expect(sim.schedules()[0]).toMatchObject({ last_run_id: sim.list()[0].id, next_at: new Date(T0 + 11 * 60_000).toISOString() })
+  sim.deleteSchedule('s')
+  sim.advanceTo(T0 + 20 * 60_000)
+  expect(sim.list()).toHaveLength(2)
+})
