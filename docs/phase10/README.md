@@ -95,7 +95,7 @@ Breaking point, `loadgen -sweep` (3,000 workflows per step, 4 tasks per worker, 
 | 80 | 320 | 836 | 404% | 1.4 / 14.3 |
 | 160 | 640 | 831 | 416% | 1.5 / 15.5 |
 
-Throughput levels off at about 850 tasks/s from 20 workers up, with Postgres at about 4 of Docker's 10 CPUs and the lock waits flat, so more workers only queue. The server's CPU profile at 40 workers ([cpu-40workers.pb.gz](cpu-40workers.pb.gz), `go tool pprof -top`) is 0.68 of a core, 65% of it in syscalls and network polling: the server mostly waits on Postgres round trips. The next gains are fewer round trips per completion (about 8 today) and a Postgres with more CPU, not a faster server.
+Throughput levels off at about 850 tasks/s from 20 workers up, with Postgres at about 4 of Docker's 10 CPUs and the lock waits flat, so more workers only queue. The server's CPU profile at 40 workers ([cpu-40workers.pb.gz](cpu-40workers.pb.gz), `go tool pprof -top`) is 0.68 of a core, 65% of it in syscalls and network polling: the server mostly waits on Postgres round trips. The next gains are fewer round trips per completion (about 8 today) and a Postgres with more CPU, not a faster server. (Done since: 2 round trips and about 2,100 tasks/s, see [benchmarks.md](../benchmarks.md).)
 
 ## Bugs the chaos run found
 
@@ -119,7 +119,7 @@ Found along the way, not in Chronos:
 - Two servers still list the same due timers; the shuffle makes them collide less, and the re-check under the run's lock keeps every timer to one firing. Splitting the work properly would need `SKIP LOCKED` inside the firing transaction.
 - A worker polling several queues, or with provider limits, still reads its queues' whole backlog per claim (`shortcut:` comment in [dispatcher.go](../../internal/engine/dispatcher.go)).
 - Throughput still drops a little as tables grow on the same database (see [benchmarks.md](../benchmarks.md)).
-- The nightly CI job ([nightly-chaos.yml](../../.github/workflows/nightly-chaos.yml): 2,000 runs, faults 4× as often) hasn't run on GitHub yet.
+- The nightly CI job ([nightly-chaos.yml](../../.github/workflows/nightly-chaos.yml): 2,000 runs, faults 4× as often) is far smaller than this run.
 
 ## Rerun it
 

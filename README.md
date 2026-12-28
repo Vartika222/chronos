@@ -2,6 +2,26 @@
 
 A small durable-execution engine on one Postgres database. Define a workflow as a DAG of steps; workers on any machine run the steps; servers and workers can die at any time and the workflow still finishes.
 
+**[Try the demo](https://vartika222.github.io/chronos/demo/)** (start an order, kill its worker, watch another finish it) · [Docs](https://vartika222.github.io/chronos/) · [Download](https://github.com/Vartika222/chronos/releases/latest)
+
+[![The Chronos console: failures in the last day, and a tape deck replaying a run](docs/console.jpg)](https://vartika222.github.io/chronos/demo/)
+
+The demo has no server behind it: your run is simulated in the browser by the engine's rules, next to recorded real runs.
+
+## Results
+
+Measured on one laptop (Apple M4, Postgres 17 in Docker Desktop) unless a row says otherwise; details in [docs/phase10](docs/phase10/README.md) and [benchmarks](docs/benchmarks.md):
+
+| Measure | Result |
+| --- | --- |
+| 100,000 runs under chaos (103 worker kills, 17 zombie pauses, 8 server kills, 9 bad-network episodes, 3 partitions) | 0 lost, 0 duplicate side effects, all invariants hold |
+| Throughput, same 100,000 runs | 834 tasks/s without faults, 509 under chaos |
+| Dispatch latency at 500 tasks/s | p50 0.7 ms, p95 2.2 ms |
+| Work resumes after a server is killed | p95 0.6 s |
+| Work stops when the Postgres primary is killed (kind, 3 instances) | 22 s, 0 lost, 0 duplicate side effects |
+| Peak throughput, after a later rewrite cut database round trips (not under chaos) | ~2,100 tasks/s, up from ~700 |
+| Two laptops, one losing Wi-Fi mid-run ([30,000 runs](docs/machines.md)) | 863 tasks/s, 0 lost, 0 duplicate side effects |
+
 ## Status
 
 Following [the 12-phase build plan](docs/build-plan.md); the full design is in [docs/design.md](docs/design.md).
@@ -18,21 +38,8 @@ Following [the 12-phase build plan](docs/build-plan.md); the full design is in [
 | 8 Python SDK and MCP server | Done | An MCP client starts a workflow, sees it waiting for a human, approves it and watches it complete ([test](cmd/chronos-mcp/main_test.go)); [mcp_demo.py](examples/pyagent/mcp_demo.py) does the same through the real `chronos-mcp` binary over stdio against a [Pydantic AI agent](examples/pyagent) whose model calls are saved in Chronos; [Python SDK](sdk/python) with tests against a real server |
 | 9 Observability and UI | Done | An operator finds a failed step, its error and its LLM cost from the console, then retries the run ([operator.test.tsx](ui/src/operator.test.tsx), [screenshots](docs/phase9)); one trace span per attempt and per saved LLM call, with the execution id as the trace id ([observe_test.go](internal/engine/observe_test.go)); Prometheus metrics, a provisioned Grafana dashboard with two SLOs, Jaeger |
 | 10 Chaos and benchmarks | Done | 100,000 runs (520,000 tasks) while workers and servers are killed, workers paused past their lease, and the network slowed, reset and cut: 0 lost runs, 0 duplicate charges, every failed order refunded ([results](docs/phase10/README.md), `go run ./cmd/chaos`); breaking point and profiles (`loadgen -sweep`); six bugs found and fixed, each with a test; nightly chaos job in CI |
-| 11 Kubernetes and security | Local part done; cloud part not started | On a 3-node kind cluster: a 50,000-run surge scales workers 1 → 20 → 1 under process kills and network faults, and the Postgres primary is killed twice mid-run, with every invariant at 0 ([results](docs/phase11/README.md), `deploy/kind/run.sh`); [Helm chart](deploy/helm/chronos); tenant API keys, isolation and quotas ([ADR 0007](docs/adr/0007-tenants-are-namespaces.md)). Still to do: GKE, Cloud SQL, Terraform, deploy workflow; the signed-release workflow is written but has never run |
-| 12 Ship | v0.1.1 published | Downloads for Mac, Linux and Windows on a version tag ([.goreleaser.yaml](.goreleaser.yaml)); a site with the docs and a console demo with recorded runs and one you can start and break in the browser ([pages.yml](.github/workflows/pages.yml)); a chaos run across several laptops ([docs/machines.md](docs/machines.md)). Still to do: blog post, video |
-
-## Results
-
-Measured on one laptop (Apple M4, Postgres 17 in Docker Desktop), details in [docs/phase10](docs/phase10/README.md):
-
-| Measure | Result |
-| --- | --- |
-| 100,000 runs under chaos (103 worker kills, 17 zombie pauses, 8 server kills, 9 bad-network episodes, 3 partitions) | 0 lost, 0 duplicate side effects, all invariants hold |
-| Throughput, same 100,000 runs | 834 tasks/s without faults, 509 under chaos |
-| Dispatch latency at 500 tasks/s | p50 0.7 ms, p95 2.2 ms |
-| Work resumes after a server is killed | p95 0.6 s |
-| Work stops when the Postgres primary is killed (kind, 3 instances) | 22 s, 0 lost, 0 duplicate side effects |
-| Breaking point (one server) | ~850 tasks/s, Postgres CPU-bound |
+| 11 Kubernetes and security | Local part done; cloud part not started | On a 3-node kind cluster: a 50,000-run surge scales workers 1 → 20 → 1 under process kills and network faults, and the Postgres primary is killed twice mid-run, with every invariant at 0 ([results](docs/phase11/README.md), `deploy/kind/run.sh`); [Helm chart](deploy/helm/chronos); tenant API keys, isolation and quotas ([ADR 0007](docs/adr/0007-tenants-are-namespaces.md)). Still to do: GKE, Cloud SQL, Terraform, deploy workflow |
+| 12 Ship | v0.1.1 published | Downloads for Mac, Linux and Windows ([.goreleaser.yaml](.goreleaser.yaml)) and a signed server image with an SBOM ([release.yml](.github/workflows/release.yml)) on a version tag; a site with the docs and a console demo with recorded runs and one you can start and break in the browser ([pages.yml](.github/workflows/pages.yml)); a chaos run across several laptops ([docs/machines.md](docs/machines.md)). Still to do: blog post, video |
 
 ## Run it
 
@@ -72,8 +79,7 @@ go run ./cmd/chronos-server
 ```
 
 - **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. The deck is a solid 3D object with its controls on the face. Scrolling pins it, carries it to the centre for a beat and then to the left, with the passages on the right, and scrubs the tape while four short passages explain how Chronos records (still, stacked text on narrow screens or with reduced motion). Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
-- **Executions:** newest first, filter by status and workflow, refreshed every 2 s.
-- **Executions:** each row also shows what the run's LLM calls cost, and marks runs that are retries.
+- **Executions:** newest first, filter by status and workflow, refreshed every 2 s. Each row also shows what the run's LLM calls cost, and marks runs that are retries.
 - **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), LLM cost per step and model, the raw history events, input and output, a two-step Cancel, and Retry for a run that ended without completing.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
 

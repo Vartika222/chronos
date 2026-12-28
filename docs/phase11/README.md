@@ -68,5 +68,4 @@ Most of the gap is CloudNativePG noticing the death and promoting a standby. Rep
 
 - Losing a whole node, or the network to the database.
 - The 5 ms to 50 ms tasks finish quickly, so scale-down of long tasks is covered only by the SDK's tests.
-- The [release workflow](../../.github/workflows/release.yml) (signed image, SBOM) has never run: it needs a version tag on GitHub.
 - KEDA reads the queue depth with the application's own database user. Give it a read-only one in production.
