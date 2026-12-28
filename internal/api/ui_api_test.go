@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"chronos/internal/api"
 	"chronos/internal/engine"
 	"chronos/internal/testdb"
+	"chronos/sdk/go/chronos"
 	"chronos/spec"
 )
 
@@ -180,5 +182,66 @@ func TestRetryAndMetricsEndpoints(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `chronos_executions_started_total{workflow="r"} 2`) {
 		t.Fatalf("metrics: %d\n%s", resp.StatusCode, b)
+	}
+}
+
+// Schedules and list pages over HTTP, with the Go SDK where it has the call.
+func TestSchedulesAndPagesOverHTTP(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e := engine.New(testdb.New(t), log)
+	srv := httptest.NewServer(api.Handler(e, log, ""))
+	defer srv.Close()
+	ctx := context.Background()
+	c := &chronos.Client{URL: srv.URL}
+	if _, err := c.RegisterWorkflow(ctx, spec.Workflow{Name: "wf", Steps: []spec.Step{{ID: "a", Queue: "q"}}}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string, out any) int {
+		t.Helper()
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode
+	}
+
+	next, err := c.PutSchedule(ctx, "hourly", chronos.Schedule{Workflow: "wf", Cron: "0 * * * *", Input: map[string]int{"n": 1}, Timeout: time.Minute})
+	if err != nil || !next.After(time.Now()) || time.Until(next) > time.Hour {
+		t.Fatalf("next at %v, %v", next, err)
+	}
+	var list []engine.Schedule
+	if get("/v1/schedules", &list); len(list) != 1 || list[0].Name != "hourly" || string(list[0].Input) != `{"n":1}` || list[0].TimeoutMS != 60_000 {
+		t.Fatalf("schedules: %+v", list)
+	}
+	var refused *chronos.HTTPError
+	if _, err := c.PutSchedule(ctx, "bad", chronos.Schedule{Workflow: "wf", Cron: "whenever"}); !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
+		t.Fatalf("bad cron: %v, want 400", err)
+	}
+	if err := c.DeleteSchedule(ctx, "hourly"); err != nil {
+		t.Fatal(err)
+	}
+	if get("/v1/schedules", &list); len(list) != 0 {
+		t.Fatalf("still scheduled: %+v", list)
+	}
+
+	var ids []string
+	for range 3 {
+		id, err := c.Start(ctx, "wf", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	var page []engine.ExecutionSummary
+	if get("/v1/executions?limit=1&before="+ids[2], &page); len(page) != 1 || page[0].ID != ids[1] {
+		t.Fatalf("page before %s: %+v", ids[2], page)
+	}
+	var msg map[string]string
+	if code := get("/v1/executions?before=nonsense", &msg); code != http.StatusBadRequest {
+		t.Fatalf("bad cursor: %d, want 400", code)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // schedules name time zones, and Windows and minimal images have no zone files
 
 	"chronos/db"
 	"chronos/internal/api"

@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 
 // Hash routes keep the embedded file server trivial (no SPA fallback):
-// #/ (front page), #/executions?status=&workflow=&before=<last id of the page before>, #/executions/<id>, #/workers.
+// #/ (front page), #/executions?status=&workflow=&before=<last id of the page before>, #/executions/<id>, #/schedules, #/workers.
 export type Route =
   | { page: 'front' }
   | { page: 'list'; status: string; workflow: string; before: string }
   | { page: 'execution'; id: string }
+  | { page: 'schedules' }
   | { page: 'workers' }
 
 export function parse(hash: string): Route {
   const [path, query = ''] = hash.replace(/^#/, '').split('?')
   const m = path.match(/^\/executions\/([0-9a-fA-F-]{36})$/)
   if (m) return { page: 'execution', id: m[1] }
+  if (path === '/schedules') return { page: 'schedules' }
   if (path === '/workers') return { page: 'workers' }
   if (path !== '/executions') return { page: 'front' }
   const q = new URLSearchParams(query)

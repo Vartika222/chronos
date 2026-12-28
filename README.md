@@ -97,6 +97,7 @@ go run ./cmd/chronos-server
 - **Overview:** a headline led by the last day's failures, and the history tape deck, which replays any recent execution's history and worker claims frame by frame (play, step, scrub). On a running execution it records live. The deck is a solid 3D object with its controls on the face. Scrolling pins it, carries it to the centre for a beat and then to the left, with the passages on the right, and scrubs the tape while four short passages explain how Chronos records (still, stacked text on narrow screens or with reduced motion). Below it: what is running now, the latest failures, live workers, and counts per status for the last 24 hours and all time.
 - **Executions:** newest first, filter by status and workflow, 100 to a page, refreshed every 2 s. Each row also shows what the run's LLM calls cost, and marks runs that are retries.
 - **Execution detail:** the workflow DAG with each step's live status, a replay of its history on the tape deck, an attempt timeline (every attempt of every step: worker, start, end, result, error, retries and `LEASE_EXPIRED` included), LLM cost per step and model, the raw history events, input and output, a two-step Cancel, and Retry for a run that ended without completing.
+- **Schedules:** each schedule's cron, next run and last run.
 - **Workers:** id, queues, last heartbeat; "Silent" after 60 s without a poll or heartbeat.
 
 If the server has `CHRONOS_API_KEY`, the console asks for it on the first 401 and keeps it in the browser's `localStorage`.
@@ -191,6 +192,32 @@ SIM=2 chaos/machines.sh
 | `signal-wait` | `signal`, optional `timeout_ms` | Waits for `POST /v1/executions/{id}/signals` with that name; the payload becomes the step's output. Signals that arrive early are buffered. With `timeout_ms`, an approval that doesn't arrive in time fails the step, and the execution compensates |
 
 Starting with `"timeout_ms"` in the body sets a workflow deadline: past it the execution ends as `TIMED_OUT` and its outstanding work is revoked.
+
+## Conditions
+
+Any step can have a `when`. If it doesn't hold, the step is `SKIPPED`:
+
+```json
+{"id": "approve", "type": "signal-wait", "signal": "ok", "depends_on": ["price"],
+ "when": {"step": "price", "path": "order.total", "op": ">", "value": 100}}
+```
+
+`step` is one of the step's dependencies, whose output is looked at; leave it out to look at the run's input. `op` is `==` (the default), `!=`, `<`, `<=`, `>` or `>=`. For an else, give another step the opposite condition.
+
+A step runs if at least one of its dependencies ran and its own `when` holds. So a whole branch is skipped with its first step, and a step that depends on both branches runs after whichever was taken ([ADR 0010](docs/adr/0010-conditions-on-steps.md)).
+
+## Schedules
+
+```bash
+curl -X PUT localhost:8080/v1/schedules/nightly \
+  -d '{"workflow": "order", "cron": "0 2 * * *", "input": {"order": 1}}'
+```
+
+This starts a run of the workflow's latest version every day at 02:00 UTC. For another zone, write `CRON_TZ=Asia/Kolkata 0 2 * * *`. `@hourly`, `@daily` and `@weekly` work too, and `timeout_ms` gives each run a deadline. `GET /v1/schedules` lists them, `DELETE /v1/schedules/nightly` stops one, and the SDKs have `PutSchedule` / `put_schedule`.
+
+Each time starts one run, however many servers are up. If none was up, the schedule runs once when one is back, not once per time missed. A run starts even if the one before is still going ([ADR 0011](docs/adr/0011-schedules-are-idempotent-starts.md)).
+
+Before using either feature, upgrade every server: an older one ignores conditions and schedules.
 
 ## Sagas
 

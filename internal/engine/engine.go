@@ -105,6 +105,7 @@ func (e *Engine) Run(ctx context.Context) {
 	go e.listen(ctx)
 	go e.notifier(ctx)
 	go e.every(ctx, e.TimerInterval, "fired timers", e.FireTimersOnce)
+	go e.every(ctx, e.TimerInterval, "started scheduled runs", e.StartScheduledOnce)
 	if e.ArchiveAfter > 0 {
 		go e.every(ctx, min(e.ArchiveAfter, 10*time.Second), "archived ended runs", e.ArchiveOnce)
 	}

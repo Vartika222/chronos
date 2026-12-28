@@ -103,6 +103,17 @@ class Client:
         as its output, or the signal is buffered until one waits."""
         self._do("POST", f"/v1/executions/{_seg(execution_id)}/signals", {"name": name, "payload": payload}, _idem(idempotency_key))
 
+    def put_schedule(self, name: str, workflow: str, cron: str, input: Any = None, timeout: float = 0) -> str:
+        """Creates or replaces the schedule that starts workflow's latest version at each time cron names,
+        and returns when it next will (ISO 8601). cron is "0 9 * * *" or "@daily", in UTC, or in another zone
+        with "CRON_TZ=Asia/Kolkata 0 9 * * *". Putting the same schedule again changes nothing."""
+        body = {"workflow": workflow, "cron": cron, "input": input, "timeout_ms": int(timeout * 1000)}
+        return self._do("PUT", f"/v1/schedules/{_seg(name)}", body)[1]["next_at"]
+
+    def delete_schedule(self, name: str) -> None:
+        """Stops a schedule. Runs it already started go on."""
+        self._do("DELETE", f"/v1/schedules/{_seg(name)}")
+
     def get_execution(self, execution_id: str) -> dict:
         return self._do("GET", f"/v1/executions/{_seg(execution_id)}")[1]
 

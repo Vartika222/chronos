@@ -74,6 +74,21 @@ export interface Worker {
   status: string
 }
 
+export interface Schedule {
+  name: string
+  workflow: string
+  cron: string
+  next_at: string
+  last_run_id?: string
+}
+
+export interface Condition {
+  step?: string // whose output to look at; empty = the run's input
+  path?: string
+  op?: string // "==" if empty
+  value: unknown
+}
+
 export interface WorkflowStep {
   id: string
   type?: string // "activity"; phase 5 adds timer and signal-wait steps
@@ -81,6 +96,7 @@ export interface WorkflowStep {
   queue: string
   depends_on?: string[]
   priority?: number
+  when?: Condition // the step is SKIPPED unless this holds
 }
 
 export interface Workflow {
@@ -201,6 +217,10 @@ export function useRetry(id: string) {
 }
 
 // phase 5: useSignal(id) → POST /v1/executions/{id}/signals/{name} with an Idempotency-Key header.
+
+export function useSchedules() {
+  return useQuery({ queryKey: ['schedules'], queryFn: () => api<Schedule[]>('/v1/schedules'), refetchInterval: LIVE_MS })
+}
 
 export function useWorkers() {
   return useQuery({ queryKey: ['workers'], queryFn: () => api<Worker[]>('/v1/workers'), refetchInterval: LIVE_MS })

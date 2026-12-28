@@ -38,3 +38,5 @@ nav:
       - Tenants: adr/0007-tenants-are-namespaces.md
       - Synchronous replication: adr/0008-synchronous-replication.md
       - Archiving: adr/0009-archive-ended-runs-by-moving-them.md
+      - Conditions: adr/0010-conditions-on-steps.md
+      - Schedules: adr/0011-schedules-are-idempotent-starts.md

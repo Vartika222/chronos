@@ -61,6 +61,9 @@ func Handler(e *engine.Engine, log *slog.Logger, apiKey string) http.Handler {
 	v1.HandleFunc("POST /v1/tasks/{id}/memo", s.saveMemo)
 	v1.HandleFunc("GET /v1/blobs/{id}", s.blob)
 	v1.HandleFunc("GET /v1/workers", s.workers)
+	v1.HandleFunc("GET /v1/schedules", s.schedules)
+	v1.HandleFunc("PUT /v1/schedules/{name}", s.putSchedule)
+	v1.HandleFunc("DELETE /v1/schedules/{name}", s.deleteSchedule)
 	mux.Handle("/v1/", s.auth(apiKey, v1))
 	return mux
 }
@@ -289,6 +292,26 @@ func (s *server) blob(w http.ResponseWriter, r *http.Request) {
 func (s *server) workers(w http.ResponseWriter, r *http.Request) {
 	ws, err := s.e.Workers(r.Context())
 	s.reply(w, r, ws, err)
+}
+
+func (s *server) schedules(w http.ResponseWriter, r *http.Request) {
+	xs, err := s.e.Schedules(r.Context())
+	s.reply(w, r, xs, err)
+}
+
+// putSchedule creates or replaces a schedule: {"workflow", "cron", "input", "timeout_ms"}.
+func (s *server) putSchedule(w http.ResponseWriter, r *http.Request) {
+	var sc engine.Schedule
+	if !s.decode(w, r, &sc) {
+		return
+	}
+	sc.Name = r.PathValue("name")
+	out, err := s.e.PutSchedule(r.Context(), sc)
+	s.reply(w, r, out, err)
+}
+
+func (s *server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
+	s.reply(w, r, map[string]bool{"ok": true}, s.e.DeleteSchedule(r.Context(), r.PathValue("name")))
 }
 
 func (s *server) execID(w http.ResponseWriter, r *http.Request) (string, bool) {

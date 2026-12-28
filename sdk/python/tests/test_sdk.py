@@ -189,3 +189,21 @@ def test_sigterm_finishes_the_task_in_flight():
     Worker(Fake(), "w", ["q"], {"a": handler}).run()
     assert [r["output"] for r in reports] == ["done"]
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # put back
+
+
+def test_schedules_and_conditions(client, name, worker):
+    client.register_workflow({"name": name, "steps": [
+        step("price", name),
+        step("review", name, "price", when={"step": "price", "path": "total", "op": ">", "value": 100}),
+        step("ship", name, "price", "review"),
+    ]})
+    worker({"price": lambda t: {"total": 5}, "review": lambda t: 1 / 0, "ship": lambda t: sorted(t.results)})
+    x = wait(client, client.start(name))
+    assert x["status"] == "COMPLETED"
+    assert x["output"] == {"price": {"total": 5}, "ship": ["price"]}
+
+    first = client.put_schedule(name, name, "@yearly", input={"n": 1})
+    assert client.put_schedule(name, name, "@yearly", input={"n": 1}) == first
+    client.delete_schedule(name)
+    with pytest.raises(HTTPError):
+        client.delete_schedule(name)

@@ -12,8 +12,8 @@ import (
 )
 
 // An Idempotent request is a Transition done at most once per key: its record commits with the
-// change, and a repeat gets the first request's answer. Start, Signal and Retry are the only ones;
-// a worker's report is protected by its fencing token instead.
+// change, and a repeat gets the first request's answer. Start (by a client or a schedule), Signal and Retry are
+// the only ones; a worker's report is protected by its fencing token instead.
 
 // requestKey names a request's record. The zero value means the caller gave no key.
 type requestKey struct {
@@ -40,6 +40,11 @@ func signalKey(run, key string) requestKey {
 }
 
 func retryKey(run string) requestKey { return requestKey{name: "chronos:retry:" + run, run: run} }
+
+// scheduleKey names the start a schedule owes for one of its times.
+func scheduleKey(ns string, s *Schedule) requestKey {
+	return requestKey{name: fmt.Sprintf("chronos:schedule:%s/%s:%d", ns, s.Name, s.NextAt.Unix())}
+}
 
 // once runs a Transition unless key's record exists, and returns the id of the run it changed, or that
 // the first request with this key changed. request is what must match on a repeat: ErrConflict if not.

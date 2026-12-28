@@ -122,6 +122,31 @@ func (c *Client) Signal(ctx context.Context, executionID, name string, payload a
 	return err
 }
 
+// Schedule says what a schedule starts, and when.
+type Schedule struct {
+	Workflow string        // its latest version runs
+	Cron     string        // "0 9 * * *" or "@daily", in UTC; "CRON_TZ=Asia/Kolkata 0 9 * * *" in another zone
+	Input    any           // every run's input
+	Timeout  time.Duration // > 0: each run ends as TIMED_OUT if still running after this
+}
+
+// PutSchedule creates the named schedule, or replaces it, and returns when it next starts a run. Putting the
+// same schedule again, e.g. at every startup, changes nothing.
+func (c *Client) PutSchedule(ctx context.Context, name string, s Schedule) (time.Time, error) {
+	var out struct {
+		NextAt time.Time `json:"next_at"`
+	}
+	_, err := c.do(ctx, "PUT", "/v1/schedules/"+url.PathEscape(name), nil,
+		map[string]any{"workflow": s.Workflow, "cron": s.Cron, "input": s.Input, "timeout_ms": s.Timeout.Milliseconds()}, &out)
+	return out.NextAt, err
+}
+
+// DeleteSchedule stops a schedule. Runs it already started go on.
+func (c *Client) DeleteSchedule(ctx context.Context, name string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/schedules/"+url.PathEscape(name), nil, nil, nil)
+	return err
+}
+
 func idemHeader(key string) map[string]string {
 	if key == "" {
 		return nil

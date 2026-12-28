@@ -117,6 +117,9 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 	acme.ok("GET", "/v1/blobs/"+ref.Blob, "", nil)
 
 	taskPath, token := fmt.Sprintf("/v1/tasks/%d", task.ID), fmt.Sprintf(`"fencing_token": %d`, task.FencingToken)
+	if code, body := acme.call("PUT", "/v1/schedules/nightly", `{"workflow": "wf", "cron": "@yearly", "input": "secret"}`); code != 200 {
+		t.Fatal(code, body)
+	}
 	routes := []struct {
 		pattern, path, body string
 		want                int // the intruder's status
@@ -139,6 +142,9 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 		{"POST /v1/tasks/{id}/memo", taskPath + "/memo", "{" + token + `, "key": "k", "value": 1}`, 404},
 		{"GET /v1/blobs/{id}", "/v1/blobs/" + ref.Blob, "", 404},
 		{"GET /v1/workers", "/v1/workers", "", 200},
+		{"GET /v1/schedules", "/v1/schedules", "", 200},
+		{"PUT /v1/schedules/{name}", "/v1/schedules/nightly", `{"workflow": "wf", "cron": "@yearly"}`, 404}, // acme's workflow
+		{"DELETE /v1/schedules/{name}", "/v1/schedules/nightly", "", 404},
 	}
 	covered := map[string]bool{}
 	for name, intruder := range map[string]tenant{"globex": c[2], "operator": c[0]} {

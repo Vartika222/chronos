@@ -1,7 +1,7 @@
 import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useMemo } from 'react'
-import type { Attempt, StepState, WorkflowStep } from '../api'
+import type { Attempt, Condition, StepState, WorkflowStep } from '../api'
 import { statusInfo, stepStatus, undoOf } from '../status'
 import { StatusMark } from './common'
 
@@ -26,6 +26,10 @@ export function layout(steps: WorkflowStep[], rowH = ROW_H): Record<string, { x:
   return pos
 }
 
+/** A step's condition in words: "if price.order.total > 100". */
+export const conditionText = (c: Condition) =>
+  `if ${[c.step || 'input', c.path].filter(Boolean).join('.')} ${c.op || '=='} ${JSON.stringify(c.value)}`
+
 type StepData = { step: WorkflowStep; status: string; attempts: number; undo?: string }
 
 function StepNode({ data }: NodeProps<Node<StepData>>) {
@@ -38,6 +42,7 @@ function StepNode({ data }: NodeProps<Node<StepData>>) {
         <StatusMark status={data.status} />
         {data.attempts > 1 && <span className="dag-node-tries">{data.attempts} attempts</span>}
       </div>
+      {data.step.when && <div className="dag-node-when" title={conditionText(data.step.when)}>{conditionText(data.step.when)}</div>}
       {data.undo && (
         <div className="dag-node-undo">
           undo <StatusMark status={data.undo} />
@@ -52,8 +57,8 @@ function StepNode({ data }: NodeProps<Node<StepData>>) {
 const nodeTypes = { step: StepNode }
 
 export function DagView({ steps, states, attempts }: { steps: WorkflowStep[]; states: StepState[]; attempts: Attempt[] }) {
-  // Undo lines make nodes taller, so rows spread out once any step has one.
-  const tall = states.some((s) => s.step_id.endsWith(':compensate'))
+  // Undo lines and conditions make nodes taller, so rows spread out once any step has one.
+  const tall = steps.some((s) => s.when) || states.some((s) => s.step_id.endsWith(':compensate'))
   const rowH = tall ? 128 : ROW_H
   const pos = useMemo(() => layout(steps, rowH), [steps, rowH])
   const ys = Object.values(pos).map((p) => p.y)

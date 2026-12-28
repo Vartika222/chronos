@@ -41,6 +41,7 @@ export function stateAt(frames: Frame[], n: number): { workflow: string; steps: 
       case 'STEP_SCHEDULED': if (s) steps[s] = 'QUEUED'; break
       case 'ATTEMPT_STARTED': if (s) steps[s] = 'RUNNING'; break
       case 'STEP_COMPLETED': if (s) steps[s] = 'COMPLETED'; break
+      case 'STEP_SKIPPED': if (s) steps[s] = 'SKIPPED'; break
       case 'ATTEMPT_FAILED':
       case 'LEASE_EXPIRED': if (s) steps[s] = 'RETRYING'; break
       case 'STEP_FAILED': if (s) steps[s] = 'FAILED'; break

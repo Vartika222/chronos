@@ -47,7 +47,8 @@ type StartRequest struct {
 	IdempotencyKey string
 	Timeout        time.Duration // > 0: the execution ends as TIMED_OUT if still running after this
 
-	retryOf string // set by Retry: the run this one retries
+	retryOf  string    // set by Retry: the run this one retries
+	schedule *Schedule // set by startScheduled: what started it, for its NextAt
 }
 
 // StartExecution creates an execution and schedules its root steps in one transaction.
@@ -71,10 +72,16 @@ func (e *Engine) StartExecution(ctx context.Context, r StartRequest) (string, er
 	if r.retryOf != "" {
 		key = retryKey(r.retryOf)
 	}
+	started := map[string]any{"workflow": r.Workflow}
+	if r.schedule != nil {
+		key, req = scheduleKey(namespaceOf(ctx), r.schedule), nil // one run per time, even if the schedule was edited in between
+		started["schedule"] = r.schedule.Name
+	}
 	var created string
 	id, err := e.once(ctx, key, req, e.newExecution(r.Workflow, r.Version, input, r.Timeout, r.retryOf), func(_ *txn, x *execution) error {
 		created = x.id
-		x.event("WORKFLOW_STARTED", map[string]any{"workflow": r.Workflow, "version": x.version})
+		started["version"] = x.version
+		x.event("WORKFLOW_STARTED", started)
 		return nil
 	})
 	if err == nil && id == created { // not a repeat

@@ -30,6 +30,8 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 	}
 	_, err := e.RegisterWorkflow(acme, wf)
 	must(err)
+	_, err = e.PutSchedule(acme, engine.Schedule{Name: "nightly", Workflow: wf.Name, Cron: "@yearly", Input: secret})
+	must(err)
 	run, err := e.StartExecution(acme, engine.StartRequest{Workflow: wf.Name, Input: secret})
 	must(err)
 	var held [2]*engine.Task
@@ -57,8 +59,8 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 
 	// Starts with the methods that belong to no tenant.
 	tested := map[string]bool{
-		"RegisterWorkflow": true,                                                                                     // creates in the caller's own namespace: TestTenantsMayShareNames
-		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, "ArchiveOnce": true, "DeleteOnce": true, // TestBackgroundWorkCoversEveryTenant
+		"RegisterWorkflow": true,                                                                                                                 // creates in the caller's own namespace: TestTenantsMayShareNames
+		"Run":              true, "SweepOnce": true, "FireTimersOnce": true, "ArchiveOnce": true, "DeleteOnce": true, "StartScheduledOnce": true, // TestBackgroundWorkCoversEveryTenant
 		"Ping": true, "Authenticate": true,
 		"CreateKey": true, "RevokeKey": true, "SetQuota": true, // the operator's shell only
 	}
@@ -81,6 +83,11 @@ func TestEveryMethodKeepsToItsTenant(t *testing.T) {
 		{"Workers", true, func(ctx context.Context) (any, error) { return e.Workers(ctx) }},
 		{"ListExecutions", true, func(ctx context.Context) (any, error) { return e.ListExecutions(ctx, "", "", "", 10) }},
 		{"ListExecutions", false, func(ctx context.Context) (any, error) { return e.ListExecutions(ctx, "", "", ended, 10) }},
+		{"Schedules", true, func(ctx context.Context) (any, error) { return e.Schedules(ctx) }},
+		{"PutSchedule", false, func(ctx context.Context) (any, error) {
+			return e.PutSchedule(ctx, engine.Schedule{Name: "mine", Workflow: wf.Name, Cron: "@yearly"})
+		}},
+		{"DeleteSchedule", false, none(func(ctx context.Context) error { return e.DeleteSchedule(ctx, "nightly") })},
 		{"CountExecutions", true, func(ctx context.Context) (any, error) { return e.CountExecutions(ctx, time.Time{}) }},
 		{"Heartbeat", false, func(ctx context.Context) (any, error) { return e.Heartbeat(ctx, a.ID, a.FencingToken) }},
 		{"SaveMemo", false, func(ctx context.Context) (any, error) {

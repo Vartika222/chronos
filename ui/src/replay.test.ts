@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Attempt, HistoryEvent } from './api'
 import { pause, stateAt, tape } from './replay'
+import { conditionText } from './components/DagView'
 import { describe as label } from './components/TapeDeck'
 
 const t = (s: number) => new Date(Date.UTC(2026, 10, 30, 12, 0, s)).toISOString()
@@ -72,4 +73,11 @@ test('a compensating run undoes its steps and then ends with the status it named
 test('a compensation scheduled under the plain step id still lands on its undo step', () => {
   const f = tape([ev(1, 0, 'WORKFLOW_COMPENSATING', { then: 'TIMED_OUT' }), ev(2, 0, 'COMPENSATION_SCHEDULED', { step_id: 'ship' })], [])
   expect(stateAt(f, 2).steps).toEqual({ 'ship:compensate': 'QUEUED' })
+})
+
+test('a branch that is not taken shows as skipped, and its condition reads as a sentence', () => {
+  const f = tape([ev(1, 0, 'WORKFLOW_STARTED'), ev(2, 0, 'STEP_SKIPPED', { step_id: 'review' }), ev(3, 0, 'WORKFLOW_FAILED')], [])
+  expect(stateAt(f, 3).steps.review).toBe('SKIPPED')
+  expect(conditionText({ step: 'price', path: 'total', op: '>', value: 100 })).toBe('if price.total > 100')
+  expect(conditionText({ path: 'vip', value: true })).toBe('if input.vip == true')
 })

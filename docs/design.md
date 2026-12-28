@@ -48,7 +48,7 @@ Long-running business processes (refunds, onboarding, payments, AI agent runs) a
 | Area | Requirement |
 | --- | --- |
 | Definitions | Register a workflow as JSON or via the Go SDK; versions are immutable; DAG validated on register (no cycles, no missing deps) |
-| Steps | Types: `activity`, `timer`, `signal-wait`, `parallel`, `choice`; per-step timeout and retry policy |
+| Steps | Types: `activity`, `timer`, `signal-wait`; branches as conditions on steps ([ADR 0010](adr/0010-conditions-on-steps.md)); per-step timeout and retry policy |
 | Execution | Start, cancel, query status; input/output passed between steps by reference |
 | Workers | Register with capabilities (task queues); long-poll for tasks; heartbeat while running |
 | Leases | Each claimed task has a lease (default 30 s); expired leases are reclaimed and retried |

@@ -206,6 +206,7 @@ tr[data-silent] td { color: var(--muted); }
 .dag-node-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dag-node-tries { font: 12px var(--mono); color: var(--muted); }
 .dag-node-undo { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed currentColor; font-size: 12px; }
+.dag-node-when { margin-top: 6px; font: 12px/1.35 var(--mono); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dag-node[data-mark='pulse'] { border-color: var(--cyan); }
 .dag-node[data-tone='alert'][data-mark='solid'] { background: var(--paper); color: var(--void); border-color: var(--paper); }
 .dag-node[data-tone='alert'][data-mark='solid'] .dag-node-meta .status { color: inherit; padding: 0; }
