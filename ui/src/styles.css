@@ -262,8 +262,7 @@ tr[data-silent] td { color: var(--muted); }
 /* The wordmark as weather: behind everything on the first screen, bleeding off both sides */
 .ghost {
   position: absolute; left: 50%; bottom: -2vh; transform: translateX(-50%); z-index: 0; pointer-events: none; user-select: none;
-  font: italic clamp(200px, 38vw, 540px)/0.8 var(--serif); letter-spacing: -0.04em; white-space: nowrap; opacity: 0.09;
-  background: linear-gradient(#d1d1d1, #fff); background-clip: text; -webkit-background-clip: text; color: transparent;
+  font: italic clamp(200px, 38vw, 540px)/0.8 var(--serif); letter-spacing: -0.04em; white-space: nowrap; opacity: 0.09; color: #e8e8e8;
 }
 
 /* The scroll story: the first screen pins while chapters pass and the deck loops and scrubs (FrontPage useScrollStory) */
