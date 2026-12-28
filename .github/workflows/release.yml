@@ -51,6 +51,7 @@ jobs:
           image: ${{ steps.push.outputs.ref }}
           format: spdx-json
           output-file: sbom.spdx.json
+          upload-release-assets: false # needs contents: write; the SBOM is attached to the image below
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - run: |
           cosign sign --yes "$REF"
