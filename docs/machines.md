@@ -20,7 +20,16 @@ No second laptop? Linux containers can stand in for machines. Each has its own n
 SIM=2 chaos/machines.sh
 ```
 
-## A measured run
+## Two laptops
+
+On 2026-12-28, two MacBook Airs on home Wi-Fi: 30,000 runs (156,000 steps) in 3 minutes, 863 steps a second, every invariant 0. The second laptop's Wi-Fi was turned off mid-run and it took no work for 39 seconds. The 26 steps it held were run again once their leases expired, and it went back to work when it reconnected.
+
+| Machine | Steps done | Lost their lease, then redone |
+| --- | --- | --- |
+| Laptop 1 (also Postgres and both servers) | 115,448 | 0 |
+| Laptop 2, Wi-Fi off mid-run | 40,552 | 26 |
+
+## Containers as machines
 
 On 2026-12-26, one laptop, with two containers and a second worker joined over the network address as the other machines: 20,000 runs (104,000 tasks) in 6.5 minutes on a busy machine, every invariant 0.
 
@@ -30,8 +39,6 @@ On 2026-12-26, one laptop, with two containers and a second worker joined over t
 | Joined with the printed command | 21,357 | 0 |
 | Container 2 | 19,840 | 0 |
 | Container 1, offline for 45 s | 16,515 | 16 |
-
-Not yet run with a second physical laptop.
 
 ## If it doesn't connect
 
