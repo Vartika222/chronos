@@ -4,13 +4,14 @@
 # Then break things by hand (close the lid, turn off its Wi-Fi) and see if the invariants still hold.
 #
 #   docker compose -f deploy/docker-compose.yml up -d postgres
-#   chaos/machines.sh            # waits for one machine to join, then starts 10,000 runs (2 to 4 min)
+#   chaos/machines.sh            # waits for one machine to join, then starts 30,000 runs (about 4 min on an M-series Mac)
 #   SIM=2 chaos/machines.sh      # no second laptop: 2 Linux containers join instead, and one loses its network for 45 s
 #
 # Use it on a network you trust: the join command, with a key made for this run, is served to that network.
 set -euo pipefail
+export PSQL_PAGER=cat # print the results, do not open them in less
 cd "$(dirname "$0")/.."
-RUNS=${RUNS:-10000}
+RUNS=${RUNS:-30000}
 SIM=${SIM:-0}
 JOIN=${JOIN:-1} # machines to wait for
 [ "$SIM" -gt 0 ] && JOIN=$SIM
@@ -83,7 +84,7 @@ Console: http://localhost:18080/ui/   key: $CHRONOS_API_KEY
 Logs:    $TMP
 
 TXT
-for i in $(seq "$SIM"); do
+for ((i = 1; i <= SIM; i++)); do # not seq: on a Mac, seq 0 prints 1 and 0
   # The Postgres image, because it is already here: any Linux image can run the worker.
   # shellcheck disable=SC2086 # FLAGS is a list
   docker run -d --name "chronos-machine-$i" -e CHRONOS_API_KEY -v "$TMP/www:/worker:ro" --entrypoint \
@@ -97,7 +98,7 @@ if [ "$SIM" -gt 0 ]; then
   (sleep 10; docker network disconnect bridge chronos-machine-1 && echo "  fault: machine-1 lost its network"
    sleep 45; docker network connect bridge chronos-machine-1 && echo "  machine-1 is back") & PIDS+=($!)
 else
-  echo "joined. While it runs, turn off the other laptop's Wi-Fi for a minute, or close its lid."
+  echo "joined: $(q -c "SELECT string_agg(id, ', ') FROM worker WHERE last_heartbeat >= '$SINCE' AND id <> 'this-machine'"). 30 seconds in, turn off the other laptop's Wi-Fi for a minute, or close its lid."
 fi
 status=0
 "$TMP/chaos" -role cluster -server http://localhost:18080 -workflows "$RUNS" || status=$?

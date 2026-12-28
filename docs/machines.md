@@ -12,7 +12,7 @@ docker compose -f deploy/docker-compose.yml up -d postgres
 chaos/machines.sh
 ```
 
-It prints one short command to type on the other laptop, waits for it to join, and then starts 10,000 runs. While they run, turn off the second laptop's Wi-Fi for a minute, or close its lid. When every run has ended it checks the [invariants](../chaos/invariants.sql) and shows how many steps each machine did and how many were taken over.
+It prints one short command to type on the other laptop, waits for it to join, and then starts 30,000 runs. While they run, turn off the second laptop's Wi-Fi for a minute, or close its lid. When every run has ended it checks the [invariants](../chaos/invariants.sql) and shows how many steps each machine did and how many were taken over.
 
 No second laptop? Linux containers can stand in for machines. Each has its own network, and one loses it for 45 seconds:
 
