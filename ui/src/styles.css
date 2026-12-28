@@ -463,7 +463,12 @@ tr[data-silent] td { color: var(--muted); }
 }
 
 /* The overview's recorder: Deck3D.tsx draws the body; the panel sits on its lit front face */
-.deck3d { position: relative; z-index: 1; width: calc(100% + 160px); height: 630px; margin: -60px -80px -40px; }
+.deck3d { position: relative; z-index: 1; width: calc(100% + 160px); height: 563px; margin: -60px -80px -40px; }
+.deck3d > * { opacity: 0; transition: opacity 0.35s var(--ease); } /* unseen until its face has been measured, so it never resizes in view */
+.deck3d[data-ready] > * { opacity: 1; }
+/* The screen is the same height for every tape, loading or not: changing tapes must not resize the body */
+.deck3d .deck-graph { height: 84px; }
+.deck3d .deck-msg { min-height: 162px; } /* the graph and the wave, with their margins */
 /* On the white body the controls are black keys */
 .deck3d .deck-controls button { background: #dedede; color: #000; }
 .deck3d .deck-controls button:hover:not(:disabled) { background: #cfcfcf; }

@@ -26,6 +26,7 @@ export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; a
   const n = frames.length
   const [cursor, setCursor] = useState<number | null>(null) // null: at the end, following new events
   const [playing, setPlaying] = useState(false)
+  const [driven, setDriven] = useState(false) // the page's scroll moved the tape last, not the controls
   const pos = Math.min(cursor ?? n, n)
 
   const started = useRef(false)
@@ -43,6 +44,7 @@ export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; a
     if (drive == null || !n) return
     started.current = true
     setPlaying(false)
+    setDriven(true)
     const at = Math.round(drive * n)
     setCursor(at >= n ? null : at)
   }, [drive, n])
@@ -60,14 +62,16 @@ export function TapeDeck({ id, autoplay = false, drive = null }: { id: string; a
 
   const x = exec.data
   const recording = !!x && !isTerminal(x.status) && cursor === null
-  const mode = drive != null ? 'Scrubbing' : playing ? 'Playing' : recording ? 'Recording' : pos >= n ? 'End of tape' : 'Paused'
+  const mode = playing ? 'Playing' : driven && drive != null ? 'Scrubbing' : recording ? 'Recording' : pos >= n ? 'End of tape' : 'Paused'
   const frame = pos > 0 ? frames[pos - 1] : undefined
   const st = stateAt(frames, pos)
   const seek = (v: number) => {
+    setDriven(false)
     setPlaying(false)
     setCursor(v >= n ? null : Math.max(0, v))
   }
   const toggle = () => {
+    setDriven(false)
     if (playing) {
       setPlaying(false)
       setCursor(pos)

@@ -12,6 +12,7 @@ const RADIUS = 0.2 // the deck's 40 px corners
 const SIDE = 80 // px of room either side for the deck to turn into
 const PAD_Y = 100 // px above (the handle) and below (the shadow)
 const MAX_W = 470
+const FACE_H = 360 // until measured
 
 const webgl = () => {
   try { return !!document.createElement('canvas').getContext('webgl2') } catch { return false }
@@ -42,11 +43,17 @@ function Body({ w, h, look, portal, children }: {
 
   useEffect(() => {
     if (!media('(hover: hover) and (prefers-reduced-motion: no-preference)')) return
-    const on = (e: PointerEvent) => { pointer.current = { x: (e.clientX / innerWidth) * 2 - 1, y: (e.clientY / innerHeight) * 2 - 1 } }
+    const on = (e: PointerEvent) => {
+      // Hold still while the deck is being used, or its controls slide away from the pointer.
+      if (e.buttons || portal.current?.querySelector('.deck')?.contains(e.target as Node)) return
+      pointer.current = { x: (e.clientX / innerWidth) * 2 - 1, y: (e.clientY / innerHeight) * 2 - 1 }
+    }
     addEventListener('pointermove', on, { passive: true })
     return () => removeEventListener('pointermove', on)
-  }, [])
+  }, [portal])
 
+  // Damping never quite arrives; the last hair is snapped, or the face's text shimmers for seconds.
+  const settle = (from: number, to: number, k: number, dt: number) => (Math.abs(to - from) < 1e-4 ? to : MathUtils.damp(from, to, k, dt))
   const calm = media('(prefers-reduced-motion: reduce)')
   const turn = media('(max-width: 960px)') ? 0.08 : 0.24 // narrow screens: a smaller turn, so the near edge stays on screen
   useFrame((_, dt) => {
@@ -55,10 +62,10 @@ function Body({ w, h, look, portal, children }: {
     const l = look.current ?? -1 // which side of the page is speaking: the deck turns its face toward it, never away
     const { x: px, y: py } = pointer.current
     const k = calm ? 1000 : 7
-    g.rotation.y = MathUtils.damp(g.rotation.y, l * turn + px * 0.2, k, dt)
-    g.rotation.x = MathUtils.damp(g.rotation.x, 0.1 + (1 - Math.abs(l)) * 0.08 + py * 0.1, k, dt) // dips mid-turn
-    g.rotation.z = MathUtils.damp(g.rotation.z, l * 0.025, k, dt)
-  })
+    g.rotation.y = settle(g.rotation.y, l * turn + px * 0.2, k, dt)
+    g.rotation.x = settle(g.rotation.x, 0.1 + (1 - Math.abs(l)) * 0.08 + py * 0.1, k, dt) // dips mid-turn
+    g.rotation.z = settle(g.rotation.z, l * 0.025, k, dt)
+  }, -1) // before drei places the face, which else trails the body by a frame
 
   return (
     <group ref={group}>
@@ -91,7 +98,7 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
   const qc = useQueryClient()
   const box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(MAX_W)
-  const [h, setH] = useState(430)
+  const [h, setH] = useState(0) // the face's height, once measured
   const [onScreen, setOnScreen] = useState(true)
 
   useEffect(() => {
@@ -114,10 +121,10 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
   }, [faceEl])
 
   const [gl] = useState(webgl)
-  if (!gl) return <TapeDeck id={id} autoplay drive={drive} />
+  if (!gl) return <TapeDeck key={id} id={id} autoplay drive={drive} />
 
   return (
-    <div className="deck3d" ref={box} style={{ height: h + 2 * PAD_Y }}>
+    <div className="deck3d" ref={box} data-ready={h > 0 || undefined} style={h ? { height: h + 2 * PAD_Y } : undefined}>
       <Canvas
         camera={{ fov: 30, near: 10, far: 5000 }}
         dpr={[1, 1.5]} // the face is DOM and stays sharp; only the body is drawn here
@@ -133,10 +140,10 @@ export default function Deck3D({ id, drive, look }: { id: string; drive: number 
           <Lightformer form="rect" intensity={2} position={[5, 0, 2]} rotation-y={-Math.PI / 2} scale={[12, 1.4, 1]} />
         </Environment>
         <group scale={1 / U}>
-          <Body w={w} h={h} look={look} portal={box}>
+          <Body w={w} h={h || FACE_H} look={look} portal={box}>
             <QueryClientProvider client={qc}>
               <div ref={setFaceEl} style={{ width: w }}>
-                <TapeDeck id={id} autoplay drive={drive} />
+                <TapeDeck key={id} id={id} autoplay drive={drive} />
               </div>
             </QueryClientProvider>
           </Body>

@@ -263,7 +263,7 @@ export function FrontPage() {
         <div className="hero-device">
           {tapeId ? (
             <Suspense fallback={<div className="deck3d" />}>
-              <Deck3D key={tapeId} id={tapeId} drive={story.drive} look={story.look} />
+              <Deck3D id={tapeId} drive={story.drive} look={story.look} />
             </Suspense>
           ) : (
             <p className="note">{recent.data ? 'No executions yet, so there is no tape to play. Start one with go run ./examples/order -start 5.' : 'Loading tapes…'}</p>
