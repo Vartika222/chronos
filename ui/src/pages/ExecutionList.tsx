@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { isTerminal, useExecutions } from '../api'
+import { DEMO, isTerminal, useExecutions } from '../api'
 import { Banner, ErrorNote, StatusMark, shortId, usd } from '../components/common'
+import { StartRun } from '../components/LiveRun'
 import { listHref } from '../route'
 import { EXEC_FILTERS, statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
@@ -21,7 +22,9 @@ export function ExecutionList({ status, workflow }: { status: string; workflow: 
 
   return (
     <>
-      <Banner title="Executions" sub={`${data?.length === 100 ? 'Newest 100' : `${data?.length ?? '…'} shown`}, newest first · refreshed every 2 s`} />
+      <Banner title="Executions" sub={`${data?.length === 100 ? 'Newest 100' : `${data?.length ?? '…'} shown`}, newest first · refreshed every ${DEMO ? 'half second' : '2 s'}`}>
+        {DEMO && <StartRun label="Run a workflow" />}
+      </Banner>
 
       <form
         className="filters"

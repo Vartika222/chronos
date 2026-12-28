@@ -96,7 +96,7 @@ export const apiKey = {
   set: (k: string) => (k ? localStorage.setItem(KEY, k) : localStorage.removeItem(KEY)),
 }
 
-/** The static demo on the project site: recorded data, no server. Other builds drop this code. */
+/** The static demo on the project site: recorded runs and simulated ones, no server. Other builds drop this code. */
 export const DEMO = import.meta.env.MODE === 'demo'
 
 export class ApiError extends Error {
@@ -119,7 +119,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>
 }
 
-const LIVE_MS = 2000
+const LIVE_MS = DEMO ? 500 : 2000 // the demo asks nobody but itself
 // COMPENSATING is still in progress (undoing), so it is live like RUNNING.
 export const isTerminal = (s?: string) => !!s && s !== 'RUNNING' && s !== 'COMPENSATING'
 /** Cancel (and signals) answer 409 while compensating, so only a RUNNING execution can be cancelled. */

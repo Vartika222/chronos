@@ -25,7 +25,7 @@ export function App() {
           <a href="#/" aria-current={route.page === 'front' ? 'page' : undefined}>Overview</a>
           <a href="#/executions" aria-current={route.page === 'list' || route.page === 'execution' ? 'page' : undefined}>Executions</a>
           <a href="#/workers" aria-current={route.page === 'workers' ? 'page' : undefined}>Workers</a>
-          {DEMO && <a href="../">Recorded demo · docs</a>}
+          {DEMO && <a href="../">Docs</a>}
           {apiKey.get() && (
             <button type="button" className="link" onClick={() => { apiKey.set(''); setNeedKey(true) }}>
               Forget API key

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ApiError, cancellable, isTerminal, retryable, useCancel, useExecution, useRetry, type StepCost } from '../api'
+import { ApiError, cancellable, DEMO, isTerminal, retryable, useCancel, useExecution, useRetry, type StepCost } from '../api'
 import { AttemptTimeline } from '../components/AttemptTimeline'
 import { Banner, ErrorNote, Json, Section, StatusMark, shortId, usd } from '../components/common'
 import { DagView } from '../components/DagView'
 import { HistoryLog } from '../components/HistoryLog'
+import { LIVE_VERSION, LiveControls } from '../components/LiveRun'
 import { TapeDeck } from '../components/TapeDeck'
 import { statusInfo } from '../status'
 import { ago, clock, duration, useNow } from '../time'
@@ -67,6 +68,9 @@ export function ExecutionDetail({ id }: { id: string }) {
         </dl>
       </div>
 
+      {DEMO && x.workflow === 'order' && x.version === LIVE_VERSION && (
+        <LiveControls key={x.id} x={x} attempts={attempts.data ?? []} history={history.data ?? []} />
+      )}
       {x.status === 'COMPENSATING' && (
         <p className="note">Undoing its started steps, newest first. When that finishes it ends as {statusInfo(then ?? 'FAILED').label.toLowerCase()}.</p>
       )}

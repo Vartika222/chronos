@@ -6,7 +6,7 @@ A small durable-execution engine on one Postgres database. Define a workflow as 
 [Download](https://github.com/Vartika222/chronos/releases/latest){ .md-button }
 [Source](https://github.com/Vartika222/chronos){ .md-button }
 
-The demo is a recording of real runs, including ones that failed. It has no server behind it, so nothing in it can be changed.
+In the demo you can start an order, kill a worker while it runs and watch another one finish it. There is no server behind it: your run is a simulation in your browser that follows the engine's rules, with a 6-second lease instead of 30. The runs already listed are recordings of the real engine, including ones that failed.
 
 ## Results
 

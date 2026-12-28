@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { useCounts, useExecutions, useWorkers } from '../api'
+import { DEMO, useCounts, useExecutions, useWorkers } from '../api'
 import { ErrorNote, StatusMark, shortId } from '../components/common'
+import { StartRun } from '../components/LiveRun'
 import { listHref } from '../route'
 import { EXEC_FILTERS } from '../status'
 import { ago, duration, useNow } from '../time'
@@ -245,8 +246,9 @@ export function FrontPage() {
           <h1 id="h-hero">{day.data && all.data ? headline(day.data, runningNow) : 'Reading the ledger…'}</h1>
           {day.data && workers.data && <p className="hero-lede">{lede(day.data, runningNow, live.length)}</p>}
           <div className="hero-cta">
-            <a className="btn btn-primary" href="#/executions">Open executions</a>
-            <button type="button" className="btn" onClick={() => band.current?.scrollIntoView()}>Skip to live status</button>
+            {DEMO && <StartRun />}
+            <a className={DEMO ? 'btn' : 'btn btn-primary'} href="#/executions">Open executions</a>
+            {!DEMO && <button type="button" className="btn" onClick={() => band.current?.scrollIntoView()}>Skip to live status</button>}
           </div>
         </div>
         {CHAPTERS.map((c) => (

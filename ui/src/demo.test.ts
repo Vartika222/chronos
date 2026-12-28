@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Attempt, Execution, ExecutionSummary, Workflow } from './api'
 import { demo } from './demo'
 
-test('the recording answers every request the console makes, and refuses changes', () => {
+test('the recording answers every request the console makes, and refuses changes to them', () => {
   const all = demo('/v1/executions?') as ExecutionSummary[]
   expect(all.length).toBeGreaterThan(5)
   expect(Date.now() - Date.parse(all[0].created_at)).toBeLessThan(86_400_000) // recent, whenever it was recorded
@@ -17,5 +17,5 @@ test('the recording answers every request the console makes, and refuses changes
   expect(failed.map((s) => s.status)).toEqual(['FAILED'])
   expect(Object.values(demo('/v1/executions/counts') as Record<string, number>).reduce((a, b) => a + b)).toBe(all.length)
   expect(() => demo(`/v1/executions/${failed[0].id}/retry`, { method: 'POST' })).toThrow('recording')
-  expect(() => demo('/v1/executions/nope')).toThrow('Not in this recording')
+  expect(() => demo('/v1/executions/nope')).toThrow('Not in this demo')
 })

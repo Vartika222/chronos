@@ -75,6 +75,12 @@ h1, h2, h3 { margin: 0; font-weight: 400; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .action-error { font-size: 13px; }
 
+/* The public demo's live run: what is happening, and what to break */
+.live-run { display: grid; gap: 14px; margin-top: 20px; padding: 20px; background: var(--midnight); border-radius: 8px; }
+.live-run p { margin: 0; max-width: 75ch; }
+.live-run p[role='status'] { font-size: 17px; min-height: 3em; }
+.live-run-note { font-size: 13px; }
+
 /* Buttons: one white primary per view; everything else is an outline */
 .btn {
   display: inline-flex; align-items: center; height: 38px; padding: 0 16px;
